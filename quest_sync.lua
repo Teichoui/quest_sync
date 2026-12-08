@@ -5,7 +5,7 @@
 -- group.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
 -- solo tasks that the Task TLO cannot see (MQ2 bug #1058).
 --
--- Install:  copy quest_sync.lua into MQ/lua/
+-- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
 -- Run on every toon:  /lua run quest_sync
 -- UI buttons:
 --   Broadcast - force an immediate re-broadcast of this toon's task list

@@ -18,10 +18,10 @@ Real-time quest and task objective sync across your boxing crew.
 
 ## Install
 
-Copy `quest_sync.lua` into your `MQ/lua/` directory:
+Extract the zip into your `MQ/lua/` directory. It will create:
 
 ```
-MQ/lua/quest_sync.lua
+MQ/lua/quest_sync/init.lua
 ```
 
 ## Usage

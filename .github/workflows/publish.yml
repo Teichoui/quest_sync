@@ -36,8 +36,10 @@ jobs:
 
       - name: Build release zip
         run: |
-          cp quest_sync.lua release_quest_sync.lua
-          zip -j release.zip quest_sync.lua
+          mkdir -p dist/quest_sync
+          cp quest_sync.lua dist/quest_sync/init.lua
+          cd dist
+          zip -r ../release.zip quest_sync/
 
       - name: Publish to RedGuides
         uses: RedGuides/redguides-publish@v1
