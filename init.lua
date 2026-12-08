@@ -326,9 +326,9 @@ end
 local function render()
     if not openGUI then return end
 
-    -- Begin returns (draw_contents, p_open_updated).
-    -- visible = false when collapsed; windowOpen = false when X is pressed.
-    local visible, windowOpen = ImGui.Begin('Quest Sync', true)
+    -- Begin returns (p_open, draw_contents).
+    -- windowOpen = false when X is pressed; visible = false when collapsed.
+    local windowOpen, visible = ImGui.Begin('Quest Sync', true)
     if not windowOpen then
         openGUI = false   -- X pressed; hide only, broadcasting continues
         ImGui.End()
@@ -515,12 +515,14 @@ local tick = 0
 local lastCachedQuest = nil
 while running do
     mq.delay(1000)
+    local didBroadcast = false
 
     if needsBroadcastTitles then
         needsBroadcastTitles = false
         broadcastTasks()
         refreshObjectiveCache()
         lastCachedQuest = cachedObjectivesQuest
+        didBroadcast = true
     end
 
     if needsStartGroup then
@@ -539,10 +541,13 @@ while running do
 
     broadcastPing()
     tick = tick + 1
-    if tick >= 10 then
+    if tick >= 10 and not didBroadcast then
         tick = 0
         broadcastTasks()
         refreshObjectiveCache()
+        lastCachedQuest = cachedObjectivesQuest
+    elseif tick >= 10 then
+        tick = 0
     end
 end
 
