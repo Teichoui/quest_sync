@@ -16,7 +16,7 @@ Real-time quest and task objective sync across your boxing crew.
 ## Requirements
 
 - MacroQuest with Lua support
-- MQ2DanNet (for multi-toon sync; runs in solo mode without it)
+- MQ2 Actors (bundled with MacroQuest; required for multi-toon sync)
 
 ## Install
 

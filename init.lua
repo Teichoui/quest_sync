@@ -26,6 +26,7 @@ local DONE_MARK  = '\xE2\x9C\x93'  -- UTF-8 checkmark (✓)
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
 local openGUI         = true
+local running         = true   -- main-loop sentinel; separate from openGUI so hiding the window does not stop broadcasting
 local shouldRestart   = false
 local needsBroadcast       = false  -- set by on_message; handled in main loop (not from handler)
 local needsBroadcastTitles = false  -- set by on_message; triggers broadcastTasks() in main loop
@@ -213,6 +214,7 @@ local function on_message(message)
         if data.server and data.server ~= myServer then return end
         if data.restart then
             shouldRestart = true
+            running = false
             openGUI = false
         elseif data.name and data.ping then
             -- Tiny presence announcement: add peer with empty titles if not already known
@@ -301,7 +303,7 @@ local function render()
 
     local open, draw = ImGui.Begin('Quest Sync', true)
     if not open then
-        openGUI = false
+        openGUI = false   -- hide only; broadcasting continues
         ImGui.End()
         return
     end
@@ -309,13 +311,15 @@ local function render()
     if draw then
         -- Top buttons
         if ImGui.Button('Broadcast') then
-            broadcastPing()
-            broadcastTasks()
+            -- Set flags; main loop handles the actual broadcast so mq.delay is never called from here
+            needsBroadcast       = true
+            needsBroadcastTitles = true
         end
         ImGui.SameLine()
         if ImGui.Button('Reload') then
             if mailbox then mailbox:send({ restart = true }) end
             shouldRestart = true
+            running = false
             openGUI = false
         end
         ImGui.Separator()
@@ -402,7 +406,7 @@ local function render()
                                     local qi = findTitleIndex(p and p.titles, selectedQuest)
                                     if qi then
                                         local pstat = p.statuses and p.statuses[qi] and p.statuses[qi][obj_idx]
-                                        local display = (pstat and pstat ~= '') and pstat or DONE_MARK
+                                        local display = (pstat and pstat ~= '') and pstat or '?'
                                         ImGui.Text(display)
                                     else
                                         ImGui.Text('-')
@@ -451,6 +455,7 @@ end
 mq.bind('/qs', function(arg)
     arg = ((arg or ''):lower():gsub('^%s+', ''):gsub('%s+$', ''))
     if arg == 'stop' then
+        running = false
         openGUI = false
     elseif arg == 'ui' then
         openGUI = not openGUI
@@ -483,7 +488,7 @@ mq.delay(500)
 broadcastTasks()
 
 local tick = 0
-while openGUI do
+while running do
     mq.delay(1000)
     if needsBroadcast then
         needsBroadcast = false

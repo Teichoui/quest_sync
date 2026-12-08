@@ -52,4 +52,4 @@ jobs:
           version: ${{ github.ref_name }}
           message: 'CHANGELOG.md'
           file: 'release.zip'
-          domain: 'https://raw.githubusercontent.com/Teichoui/quest_sync/master/'
+          domain: 'https://raw.githubusercontent.com/Teichoui/quest_sync/main/'
