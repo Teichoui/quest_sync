@@ -10,8 +10,8 @@ Real-time quest and task objective sync across your boxing crew.
 - Displays each objective's status per toon side-by-side so you can see who is ahead or behind
 - Supports both Q-type (Quest) and T-type (Solo Task) task entries
 - Peer list footer with stale-data indicators so you know whose data is fresh
-- Broadcast and Reload buttons for manual refresh
-- Uses MQ Actors — no DanNet observe spam, no polling
+- Broadcast, Start Group, and Stop buttons
+- Uses MQ Actors for sync — no DanNet observe spam, no polling
 
 ## Requirements
 
@@ -50,7 +50,7 @@ A small button window appears. Click it to open the main UI.
 | Button | Description |
 |---|---|
 | **Broadcast** | Push your current task list and objective statuses to peers now |
-| **Start Group** | Start quest_sync on all other group members via DanNet (`/dgg`) |
+| **Start Group** | Start quest_sync on all other group members via DanNet (`/dgge`). DanNet is used here because Actors can only message toons already running the script — DanNet can reach group members who haven't started it yet. |
 | **Stop** | Stop the script |
 
 ## How it works
