@@ -139,7 +139,7 @@ local function getObjectivesFromWindow(title)
     return objectives
 end
 
--- ── Objective status collector ───────────────────────────────────────────────
+-- ── Objective collectors ─────────────────────────────────────────────────────
 -- Returns a parallel array of status arrays matching the titles array.
 -- statuses[i] = { 'Done', '0/1', ... } for titles[i].
 local function collectMyStatuses(titles)
@@ -180,7 +180,6 @@ local function collectMyStatuses(titles)
     return statuses
 end
 
--- ── Local objective reader ───────────────────────────────────────────────────
 -- Reads objectives for a specific quest from THIS toon's own TLOs (not peers).
 local function getMyObjectives(title)
     -- Try Task TLO first (works for Q-type)
@@ -204,6 +203,14 @@ local function getMyObjectives(title)
 
     -- Fallback: window-based for T-type tasks
     return getObjectivesFromWindow(title)
+end
+
+-- Snapshots selectedQuest and refreshes cachedObjectives/cachedObjectivesQuest.
+-- Must only be called from the main loop (getMyObjectives yields via mq.delay).
+local function refreshObjectiveCache()
+    local quest = selectedQuest  -- snapshot before any yield so a mid-read combo change can't mislabel results
+    cachedObjectives      = quest and getMyObjectives(quest) or {}
+    cachedObjectivesQuest = quest
 end
 
 -- ── Broadcast ────────────────────────────────────────────────────────────────
@@ -275,6 +282,7 @@ local function on_message(message)
     end
 end
 
+-- ── Utilities ────────────────────────────────────────────────────────────────
 -- Returns the index of quest in a peer's titles array, or nil if not found.
 local function findTitleIndex(titles, quest)
     if not titles then return nil end
@@ -284,40 +292,31 @@ local function findTitleIndex(titles, quest)
     return nil
 end
 
--- ── Find common quests ───────────────────────────────────────────────────────
--- Returns true only if the peer exists and has at least one title entry
+-- Returns true only if the peer exists and has at least one title entry.
 local function hasTasks(p)
     return p and p.titles and #p.titles > 0
 end
 
--- Returns a sorted list of quest titles shared between the local toon and at least one other peer
+-- Returns a sorted list of quest titles shared between the local toon and at least one other peer.
 local function getCommonQuests()
-    -- Always seed from the local toon's own TLO quest list, not from peers
     local myTitles = collectMyTitles()
     if #myTitles == 0 then return {} end
 
-    -- Build a quick lookup set of the local toon's titles
     local mySet = {}
     for _, t in ipairs(myTitles) do mySet[t] = true end
 
-    -- Mark titles that appear in at least one other qualifying peer's list
     local inOtherPeer = {}
     for name, p in pairs(peers) do
         if name ~= myName and hasTasks(p) then
             for _, t in ipairs(p.titles) do
-                if mySet[t] then
-                    inOtherPeer[t] = true
-                end
+                if mySet[t] then inOtherPeer[t] = true end
             end
         end
     end
 
-    -- Keep only my titles that at least one other peer also has
     local result = {}
     for _, title in ipairs(myTitles) do
-        if inOtherPeer[title] then
-            table.insert(result, title)
-        end
+        if inOtherPeer[title] then table.insert(result, title) end
     end
     table.sort(result)
     return result
@@ -339,7 +338,6 @@ local function render()
     if visible then
         -- Top buttons
         if ImGui.Button('Broadcast') then
-            -- Set flag; main loop handles the actual broadcast so mq.delay is never called from here
             needsBroadcastTitles = true
         end
         ImGui.SameLine()
@@ -362,10 +360,7 @@ local function render()
             if selectedQuest ~= nil then
                 local stillValid = false
                 for _, q in ipairs(commonQuests) do
-                    if q == selectedQuest then
-                        stillValid = true
-                        break
-                    end
+                    if q == selectedQuest then stillValid = true break end
                 end
                 if not stillValid then selectedQuest = nil end
             end
@@ -402,7 +397,6 @@ local function render()
                 end)
 
                 -- Columns: Objective | toon1 | toon2 | ...
-                -- Row content: local toon's objectives; peer columns show presence (checkmark or dash)
                 local colCount = 1 + #names
                 if ImGui.BeginTable('##quest_obj_table', colCount, ImGuiTableFlags.Borders) then
                     ImGui.TableSetupColumn('Objective', ImGuiTableColumnFlags.WidthStretch)
@@ -429,7 +423,6 @@ local function render()
                                 if stale then
                                     ImGui.TextColored(0.5, 0.5, 0.5, 1, '(?)')
                                 elseif name == myName then
-                                    -- Show this toon's actual objective status
                                     local displayText = obj.status ~= '' and obj.status or '-'
                                     ImGui.TextColored(1, 0.85, 0.3, 1, displayText)
                                 else
@@ -479,9 +472,6 @@ local function render()
 end
 
 -- ── Commands ─────────────────────────────────────────────────────────────────
--- /qs stop      - stop the script
--- /qs ui        - toggle the ImGui window
--- /qs broadcast - force an immediate re-broadcast of your task list
 mq.bind('/qs', function(arg)
     arg = ((arg or ''):lower():gsub('^%s+', ''):gsub('%s+$', ''))
     if arg == 'stop' then
@@ -491,7 +481,7 @@ mq.bind('/qs', function(arg)
         openGUI = not openGUI
         printf('\ay[QS]\ax Window %s.', openGUI and 'shown' or 'hidden')
     elseif arg == 'broadcast' then
-        broadcastPing()          -- safe: no doevents in this path
+        broadcastPing()
         needsBroadcastTitles = true
         printf('\ay[QS]\ax Broadcast queued.')
     else
@@ -501,9 +491,7 @@ end)
 
 -- ── Main ─────────────────────────────────────────────────────────────────────
 mailbox = actors.register('quest_sync', on_message)
-
 mq.imgui.init('QuestSync', render)
-
 
 -- Wait for TLOs to be ready, retrying until CleanName is available
 local nameWait = 0
@@ -527,47 +515,34 @@ local tick = 0
 local lastCachedQuest = nil
 while running do
     mq.delay(1000)
+
     if needsBroadcastTitles then
         needsBroadcastTitles = false
         broadcastTasks()
-        -- broadcastTasks clears objCache; refresh displayed objectives immediately.
-        -- Capture selectedQuest before getMyObjectives (which yields via mq.doevents) so a
-        -- mid-read quest switch cannot label A's objectives as B's.
-        local questSnap = selectedQuest
-        if questSnap then
-            cachedObjectives      = getMyObjectives(questSnap)
-            cachedObjectivesQuest = questSnap
-            lastCachedQuest       = questSnap
-        end
+        refreshObjectiveCache()
+        lastCachedQuest = cachedObjectivesQuest
     end
+
     if needsStartGroup then
         needsStartGroup = false
         mq.cmd('/dgge /lua run quest_sync')
     end
-    -- Refresh cached objectives whenever the selected quest changes.
-    -- Snapshot selectedQuest before getMyObjectives yields so a mid-read switch
-    -- cannot mislabel one quest's objectives as another's.
-    local questSnap = selectedQuest
-    if questSnap ~= lastCachedQuest then
-        cachedObjectives      = questSnap and getMyObjectives(questSnap) or {}
-        cachedObjectivesQuest = questSnap
-        lastCachedQuest       = questSnap
+
+    -- Refresh cached objectives whenever the selected quest changes
+    if selectedQuest ~= lastCachedQuest then
+        refreshObjectiveCache()
+        lastCachedQuest = cachedObjectivesQuest
     end
+
     -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
     cachedCommonQuests = getCommonQuests()
 
     broadcastPing()
     tick = tick + 1
     if tick >= 10 then
-        broadcastTasks()
-        -- broadcastTasks clears objCache; refresh displayed objectives so statuses stay current.
-        -- Snapshot before yielding for the same reason as above.
-        local questSnap10 = selectedQuest
-        if questSnap10 then
-            cachedObjectives      = getMyObjectives(questSnap10)
-            cachedObjectivesQuest = questSnap10
-        end
         tick = 0
+        broadcastTasks()
+        refreshObjectiveCache()
     end
 end
 
