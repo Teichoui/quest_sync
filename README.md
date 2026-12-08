@@ -2,7 +2,7 @@
 
 Real-time quest and task objective sync across your boxing crew.
 
-![Quest Sync overlay](docs/overlay.png)
+![Quest Sync overlay](https://raw.githubusercontent.com/Teichoui/quest_sync/master/docs/overlay.png)
 
 ## Features
 
