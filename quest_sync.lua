@@ -1,6 +1,22 @@
+-- quest_sync.lua
+-- Real-time quest and task objective sync for MacroQuest boxing crews.
+--
+-- Shows objectives for quests and solo tasks shared by multiple toons in the
+-- group.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
+-- solo tasks that the Task TLO cannot see (MQ2 bug #1058).
+--
+-- Install:  copy quest_sync.lua into MQ/lua/
+-- Run on every toon:  /lua run quest_sync
+-- UI buttons:
+--   Broadcast - force an immediate re-broadcast of this toon's task list
+--   Reload    - restart quest_sync on all toons (via the actors layer)
+
 local mq     = require('mq')
 local actors = require('actors')
 require('ImGui')
+
+local STALE_SECS = 15          -- seconds before a peer's data is shown as stale
+local DONE_MARK  = '\xE2\x9C\x93'  -- UTF-8 checkmark (✓)
 
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
@@ -176,6 +192,7 @@ end
 
 local function broadcastTasks()
     if myName == '' then return end
+    objCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
     if mailbox then mailbox:send({ name = myName, titles = titles, statuses = statuses }) end
@@ -218,7 +235,9 @@ local function on_message(message)
             end
         end
     end)
-    if not ok then end
+    if not ok then
+        print(('[quest_sync] on_message error: %s'):format(tostring(err)))
+    end
 end
 
 -- Returns the index of quest in a peer's titles array, or nil if not found.
@@ -364,7 +383,7 @@ local function render()
                             for _, name in ipairs(names) do
                                 ImGui.TableNextColumn()
                                 local p     = peers[name]
-                                local stale = p and (os.time() - (p.updated or 0)) > 15
+                                local stale = p and (os.time() - (p.updated or 0)) > STALE_SECS
 
                                 if stale then
                                     ImGui.TextColored(0.5, 0.5, 0.5, 1, '(?)')
@@ -376,7 +395,7 @@ local function render()
                                     local qi = findTitleIndex(p and p.titles, selectedQuest)
                                     if qi then
                                         local pstat = p.statuses and p.statuses[qi] and p.statuses[qi][obj_idx]
-                                        local display = (pstat and pstat ~= '') and pstat or '\xE2\x9C\x93'
+                                        local display = (pstat and pstat ~= '') and pstat or DONE_MARK
                                         ImGui.Text(display)
                                     else
                                         ImGui.Text('-')
@@ -404,7 +423,7 @@ local function render()
         end)
         for _, name in ipairs(footerNames) do
             local p     = peers[name]
-            local stale = p and (os.time() - (p.updated or 0)) > 15
+            local stale = p and (os.time() - (p.updated or 0)) > STALE_SECS
             if name == myName then
                 ImGui.TextColored(1, 0.85, 0.3, 1, '  ' .. name)
             elseif stale then
