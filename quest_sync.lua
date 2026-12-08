@@ -7,6 +7,10 @@
 --
 -- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
 -- Run on every toon:  /lua run quest_sync
+-- Commands:
+--   /qs stop      - stop the script
+--   /qs ui        - toggle the ImGui window
+--   /qs broadcast - force an immediate re-broadcast of your task list
 -- UI buttons:
 --   Broadcast - force an immediate re-broadcast of this toon's task list
 --   Reload    - restart quest_sync on all toons (via the actors layer)
@@ -436,6 +440,26 @@ local function render()
 
     ImGui.End()
 end
+
+-- ── Commands ─────────────────────────────────────────────────────────────────
+-- /qs stop      - stop the script
+-- /qs ui        - toggle the ImGui window
+-- /qs broadcast - force an immediate re-broadcast of your task list
+mq.bind('/qs', function(arg)
+    arg = ((arg or ''):lower():gsub('^%s+', ''):gsub('%s+$', ''))
+    if arg == 'stop' then
+        openGUI = false
+    elseif arg == 'ui' then
+        openGUI = not openGUI
+        printf('\ay[QS]\ax Window %s.', openGUI and 'shown' or 'hidden')
+    elseif arg == 'broadcast' then
+        broadcastPing()
+        broadcastTasks()
+        printf('\ay[QS]\ax Broadcast sent.')
+    else
+        printf('\ay[QS]\ax Commands: /qs stop | /qs ui | /qs broadcast')
+    end
+end)
 
 -- ── Main ─────────────────────────────────────────────────────────────────────
 mailbox = actors.register('quest_sync', on_message)

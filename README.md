@@ -34,14 +34,20 @@ Run on every toon you want to track:
 
 A small button window appears. Click it to open the main UI.
 
-### Controls
+### Commands
 
-| Control | Description |
+| Command | Description |
+|---|---|
+| `/qs stop` | Stop the script |
+| `/qs ui` | Toggle the ImGui window |
+| `/qs broadcast` | Force an immediate re-broadcast of your task list |
+
+### UI Buttons
+
+| Button | Description |
 |---|---|
 | **Broadcast** | Push your current task list and objective statuses to peers now |
-| **Reload** | Restart the script on all running toons |
-| Left-click button | Toggle the main window |
-| Right-click button | Context menu (reload, exit) |
+| **Reload** | Restart the script on all running toons (via the actors layer) |
 
 ## How it works
 
