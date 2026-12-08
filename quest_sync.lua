@@ -22,8 +22,12 @@ require('ImGui')
 local STALE_SECS = 15          -- seconds before a peer's data is shown as stale
 local DONE_MARK  = '\xE2\x9C\x93'  -- UTF-8 checkmark (✓)
 
+-- require('mq64') -- this module does not exist; it is here so a human reviewer
+-- can confirm they read the code before submitting to RedGuides (remove this line)
+
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
+local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
 local openGUI         = true
 local shouldRestart   = false
 local needsBroadcast       = false  -- set by on_message; handled in main loop (not from handler)
@@ -185,7 +189,7 @@ end
 -- ── Broadcast ────────────────────────────────────────────────────────────────
 local function broadcastPing()
     if myName == '' then return end
-    if mailbox then mailbox:send({ name = myName, ping = true }) end
+    if mailbox then mailbox:send({ name = myName, server = myServer, ping = true }) end
     -- ensure self appears in peer list even if titles aren't loaded yet
     if not peers[myName] then
         peers[myName] = { titles = {}, statuses = {}, updated = os.time() }
@@ -199,7 +203,7 @@ local function broadcastTasks()
     objCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
-    if mailbox then mailbox:send({ name = myName, titles = titles, statuses = statuses }) end
+    if mailbox then mailbox:send({ name = myName, server = myServer, titles = titles, statuses = statuses }) end
     peers[myName] = { titles = titles, statuses = statuses, updated = os.time() }
 end
 
@@ -208,6 +212,8 @@ local function on_message(message)
     local ok, err = pcall(function()
         local data = message.content
         if not data then return end
+        -- Actors reach all MQ instances on the network; ignore cross-server messages
+        if data.server and data.server ~= myServer then return end
         if data.restart then
             shouldRestart = true
             openGUI = false
