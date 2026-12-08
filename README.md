@@ -17,6 +17,7 @@ Real-time quest and task objective sync across your boxing crew.
 
 - MacroQuest with Lua support
 - MQ2 Actors (bundled with MacroQuest; required for multi-toon sync)
+- MQ2DanNet (optional; required only for the **Start Group** button)
 
 ## Install
 
@@ -49,7 +50,8 @@ A small button window appears. Click it to open the main UI.
 | Button | Description |
 |---|---|
 | **Broadcast** | Push your current task list and objective statuses to peers now |
-| **Reload** | Restart the script on all running toons (via the actors layer) |
+| **Start Group** | Start quest_sync on all other group members via DanNet (`/dgg`) |
+| **Stop** | Stop the script |
 
 ## How it works
 
