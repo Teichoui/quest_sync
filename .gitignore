@@ -1,0 +1,10 @@
+# MacroQuest / EQ runtime files
+*.log
+*.bak
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# Local editor config
+.luarc.json
