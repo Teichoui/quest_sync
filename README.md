@@ -2,6 +2,8 @@
 
 Real-time quest and task objective sync across your boxing crew.
 
+![Quest Sync overlay](docs/overlay.png)
+
 ## Features
 
 - Shows all tasks your group has in common in a single ImGui window
