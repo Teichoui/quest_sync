@@ -22,9 +22,6 @@ require('ImGui')
 local STALE_SECS = 15          -- seconds before a peer's data is shown as stale
 local DONE_MARK  = '\xE2\x9C\x93'  -- UTF-8 checkmark (✓)
 
--- require('mq64') -- this module does not exist; it is here so a human reviewer
--- can confirm they read the code before submitting to RedGuides (remove this line)
-
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
