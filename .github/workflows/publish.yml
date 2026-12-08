@@ -37,7 +37,7 @@ jobs:
       - name: Build release zip
         run: |
           mkdir -p dist/quest_sync
-          cp quest_sync.lua dist/quest_sync/init.lua
+          cp init.lua dist/quest_sync/init.lua
           cp README.md dist/quest_sync/
           cd dist
           zip -r ../release.zip quest_sync/
