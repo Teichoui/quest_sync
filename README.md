@@ -1,0 +1,54 @@
+# quest_sync
+
+Real-time quest and task objective sync across your boxing crew.
+
+## Features
+
+- Shows all tasks your group has in common in a single ImGui window
+- Displays each objective's status per toon side-by-side so you can see who is ahead or behind
+- Supports both Q-type (Quest) and T-type (Solo Task) task entries
+- Peer list footer with stale-data indicators so you know whose data is fresh
+- Broadcast and Reload buttons for manual refresh
+- Uses MQ Actors — no DanNet observe spam, no polling
+
+## Requirements
+
+- MacroQuest with Lua support
+- MQ2DanNet (for multi-toon sync; runs in solo mode without it)
+
+## Install
+
+Copy `quest_sync.lua` into your `MQ/lua/` directory:
+
+```
+MQ/lua/quest_sync.lua
+```
+
+## Usage
+
+Run on every toon you want to track:
+
+```
+/lua run quest_sync
+```
+
+A small button window appears. Click it to open the main UI.
+
+### Controls
+
+| Control | Description |
+|---|---|
+| **Broadcast** | Push your current task list and objective statuses to peers now |
+| **Reload** | Restart the script on all running toons |
+| Left-click button | Toggle the main window |
+| Right-click button | Context menu (reload, exit) |
+
+## How it works
+
+Each toon broadcasts its task titles and objective statuses via the MQ Actors mailbox `quest_sync`. The UI shows only tasks that at least two toons share, with one column per toon and one row per objective. Statuses update automatically every 10 seconds and immediately when a peer first joins.
+
+## Notes
+
+- The Task Window must be open (even minimized is fine) for T-type solo task objectives to populate
+- Objective data for T-type tasks is read from the Task Window UI and cached — it updates on each Broadcast
+- When the MQ2 Task TLO is updated to support T-type tasks natively the window fallback will be bypassed automatically
