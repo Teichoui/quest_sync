@@ -61,7 +61,7 @@ To autostart on every login, add the following to your `server_charactername.cfg
 
 ## How it works
 
-Each toon broadcasts its task titles and objective statuses via the MQ Actors mailbox `quest_sync`. The UI shows only tasks that at least two toons share, with one column per toon and one row per objective. Statuses update automatically every 10 seconds and immediately when a peer first joins.
+Each toon broadcasts its task titles and objective statuses via the MQ Actors mailbox `quest_sync`. The UI shows only tasks that at least two toons share, with one column per toon and one row per objective. Statuses update immediately when your task list changes, when a peer first joins (they receive a direct reply, not a group-wide broadcast), and at least every 60 seconds as a safety net for objective completions.
 
 Peers that stop responding are marked stale (greyed out with `(?)`) after 15 seconds and removed from the list entirely after 60 seconds.
 
