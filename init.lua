@@ -551,6 +551,7 @@ lastFullBroadcast = now()
 local lastCachedQuest = nil
 while running do
     mq.delay(1000)
+    mq.doevents()
     cachedNow = now()
     local didBroadcast = false
 
