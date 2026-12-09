@@ -3,6 +3,15 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.3] - 2026-12-09
+
+### Fixed
+
+- Fixed cross-server message leakage: added `server` field to all broadcast payloads and a matching guard in the message handler as a second line of defense if Actors routing misbehaves.
+- Fixed same-second restart detection: session ID now uses `mq.gettime()` (milliseconds) instead of `now()` (whole seconds), so restarting within the same second correctly triggers peers to re-send their task lists.
+- Fixed change-detection drift: `lastKnownTitles` now records the exact title snapshot that was transmitted by `broadcastTasks()` at all three broadcast sites (startup, forced, periodic). Previously it captured titles after the function returned, which could differ if a task changed during the `mq.delay` yield inside objective collection.
+- Fixed forced-broadcast (`/qs broadcast` or Broadcast button) not resetting the 60-second interval timer, which could trigger a second redundant broadcast on the following tick.
+
 ## [1.0.2] - 2026-12-08
 
 ### Fixed

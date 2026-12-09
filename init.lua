@@ -27,12 +27,12 @@ local function now() return math.floor(mq.gettime() / 1000) end
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
-local mySessionId     = now()  -- unique per run; peers detect a changed value as a restart
+local mySessionId     = mq.gettime()  -- millisecond precision; survives same-second restart
 local openGUI         = true
 local running         = true   -- main-loop sentinel; separate from openGUI so hiding the window does not stop broadcasting
 local needsBroadcastTitles = false  -- set by Broadcast button / /qs broadcast; triggers broadcastTasks() in main loop
 local needsStartGroup      = false  -- Start Group button; handled in main loop (mq.cmd not safe from render)
-local peers           = {}   -- [name] = { titles={str,...}, updated=time }
+local peers           = {}   -- [name] = { titles={str,...}, statuses={{},...}, updated=time, session=id, reported=bool }
 local mailbox         = nil
 local selectedQuest        = nil  -- currently selected quest title in the combo
 local cachedObjectives     = {}   -- getMyObjectives result for cachedObjectivesQuest; populated by main loop, read by render
@@ -220,14 +220,14 @@ local function refreshObjectiveCache()
 end
 
 -- ── Broadcast ────────────────────────────────────────────────────────────────
--- Server-scoped address: Actors routes only to toons on the same server,
--- so cross-server messages never arrive and the manual server filter in
--- on_message is not needed for sends that use this address.
+-- Server-scoped address keeps routing to same-server toons only. The server
+-- field is also embedded in every payload so on_message can filter as a
+-- second line of defense if routing ever misbehaves.
 local function serverAddr() return { server = myServer, mailbox = 'quest_sync' } end
 
 local function broadcastPing()
     if myName == '' then return end
-    if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true, session = mySessionId }) end
+    if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true, session = mySessionId, server = myServer }) end
     -- ensure self appears in peer list even if titles aren't loaded yet
     if not peers[myName] then
         peers[myName] = { titles = {}, statuses = {}, updated = now() }
@@ -241,7 +241,7 @@ local function broadcastTasks()
     objCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
-    if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses }) end
+    if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses, server = myServer }) end
     peers[myName] = { titles = titles, statuses = statuses, updated = now() }
 end
 
@@ -258,6 +258,7 @@ local function on_message(message)
     local ok, err = pcall(function()
         local data = message.content
         if not data then return end
+        if data.server and data.server ~= myServer then return end
         -- Ignore messages from ourselves (Actors delivers broadcasts back to the sender
         -- even with a server-scoped address). Use message.sender rather than the payload
         -- name so the check doesn't rely on the sender truthfully embedding their own name.
@@ -539,7 +540,7 @@ myServer = mq.TLO.EverQuest.Server() or ''
 broadcastPing()
 mq.delay(500)
 broadcastTasks()
-lastKnownTitles   = collectMyTitles()
+lastKnownTitles   = peers[myName] and peers[myName].titles or {}
 lastFullBroadcast = now()
 
 local lastCachedQuest = nil
@@ -551,6 +552,8 @@ while running do
     if needsBroadcastTitles then
         needsBroadcastTitles = false
         broadcastTasks()
+        lastKnownTitles   = peers[myName] and peers[myName].titles or {}
+        lastFullBroadcast = cachedNow
         refreshObjectiveCache()
         lastCachedQuest = cachedObjectivesQuest
         didBroadcast = true
@@ -601,9 +604,11 @@ while running do
     local intervalElapsed = (cachedNow - lastFullBroadcast) >= BROADCAST_INTERVAL
 
     if (titlesChanged or intervalElapsed) and not didBroadcast then
-        lastKnownTitles   = newTitles
         lastFullBroadcast = cachedNow
         broadcastTasks()
+        -- Use the snapshot that was actually transmitted; broadcastTasks() yields via mq.delay
+        -- so newTitles (computed before the call) may no longer match what was sent.
+        lastKnownTitles   = peers[myName] and peers[myName].titles or {}
         refreshObjectiveCache()
         lastCachedQuest = cachedObjectivesQuest
     end
