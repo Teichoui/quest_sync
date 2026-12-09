@@ -262,18 +262,25 @@ local function on_message(message)
         -- name so the check doesn't rely on the sender truthfully embedding their own name.
         if message.sender and message.sender.character == myName then return end
         if data.name and data.ping then
-            -- Presence announcement sent once on startup.
-            -- Always reply so a peer that restarted quickly (within STALE_SECS)
-            -- gets our data immediately instead of waiting up to BROADCAST_INTERVAL.
-            local isNew = not peers[data.name]
+            -- Heartbeat presence ping sent every main-loop tick (~1 s).
+            -- Reply only when the peer is brand-new, or when they were previously stale
+            -- (last heard from more than STALE_SECS ago), which signals a restart.
+            -- Replying to every heartbeat from a known current peer would cause O(N²)
+            -- full-data traffic (N peers × N replies/sec).
+            local isNew    = not peers[data.name]
+            local wasStale = not isNew and (now() - (peers[data.name].updated or 0)) > STALE_SECS
             if isNew then
                 peers[data.name] = { titles = {}, statuses = {}, updated = now() }
-            else
+                replyTasks(message)
+            elseif wasStale then
+                -- Peer was silent long enough that they may have restarted; treat as new.
                 peers[data.name].updated  = now()
-                -- Clear reported so their follow-up titles message triggers a fresh exchange
                 peers[data.name].reported = false
+                replyTasks(message)
+            else
+                -- Known current peer: just refresh the heartbeat timestamp.
+                peers[data.name].updated = now()
             end
-            replyTasks(message)   -- always reply; pings are startup-only, not periodic
         elseif data.name and data.titles then
             -- Title-only payload: update the peer's title list
             -- Use peer.reported (not title count) to decide whether to respond:
@@ -314,8 +321,8 @@ local function hasTasks(p)
 end
 
 -- Returns a sorted list of quest titles shared between the local toon and at least one other peer.
-local function getCommonQuests()
-    local myTitles = collectMyTitles()
+-- Pass myTitles in from the caller to avoid a redundant collectMyTitles() call per tick.
+local function getCommonQuests(myTitles)
     if #myTitles == 0 then return {} end
 
     local mySet = {}
@@ -570,15 +577,17 @@ while running do
     end
     for _, name in ipairs(toRemove) do peers[name] = nil end
 
-    -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
-    cachedCommonQuests = getCommonQuests()
-
     broadcastPing()
+
+    -- Compute titles once per tick; reuse for change detection and common-quest intersection.
+    local newTitles = collectMyTitles()
+
+    -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
+    cachedCommonQuests = getCommonQuests(newTitles)
 
     -- Change detection: read titles cheaply (list read only, no window selection changes).
     -- Only do a full broadcast (which clicks through Task Window selections to read objectives)
     -- when the title list actually changed, or as a periodic safety net for objective completions.
-    local newTitles = collectMyTitles()
     local titlesChanged = (#newTitles ~= #lastKnownTitles)
     if not titlesChanged then
         for i, t in ipairs(newTitles) do
