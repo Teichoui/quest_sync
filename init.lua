@@ -41,7 +41,7 @@ local cachedCommonQuests   = {}   -- getCommonQuests result; populated by main l
 local cachedNow            = 0    -- now() snapshot updated each tick; render reads this instead of calling mq.gettime() per row
 local lastKnownTitles      = {}   -- cheap title snapshot; full broadcast only fires when this changes
 local lastFullBroadcast    = 0    -- timestamp of last full broadcast; safety-net periodic refresh
-local BROADCAST_INTERVAL   = 60  -- seconds between full broadcasts when titles are stable (catches objective completions)
+local BROADCAST_INTERVAL   = 30  -- seconds between full broadcasts when titles are stable (fallback for objective completions)
 
 -- ── Task collection ──────────────────────────────────────────────────────────
 -- Returns a flat array of task title strings (no objectives).
@@ -243,6 +243,10 @@ local function broadcastTasks()
     local statuses = collectMyStatuses(titles)
     if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses, server = myServer }) end
     peers[myName] = { titles = titles, statuses = statuses, updated = now() }
+end
+
+local function onTaskUpdate()
+    needsBroadcastTitles = true
 end
 
 -- Send our current task list directly back to one peer (point-to-point, no group re-broadcast).
@@ -519,6 +523,7 @@ end)
 
 -- ── Main ─────────────────────────────────────────────────────────────────────
 mailbox = actors.register('quest_sync', on_message)
+mq.event('taskUpdate', "#*#Your task '#1#' has been updated#*#", onTaskUpdate)
 mq.imgui.init('QuestSync', render)
 
 -- Wait for TLOs to be ready, retrying until CleanName is available
@@ -615,4 +620,5 @@ while running do
 end
 
 mq.imgui.destroy('QuestSync')
+mq.unevent('taskUpdate')
 mailbox:unregister()

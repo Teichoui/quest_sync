@@ -3,6 +3,16 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.4] - 2026-12-09
+
+### Added
+
+- Objective status changes now sync immediately via `mq.event()` on EverQuest's task-update chat message (`"Your task '...' has been updated"`). Previously objective progress (kill counts, loot, hails) only synced every 60 seconds. The 30-second interval broadcast is kept as a fallback for cases where the message fires as a screen overlay instead of chat.
+
+### Changed
+
+- Reduced `BROADCAST_INTERVAL` from 60 to 30 seconds (fallback only; real-time event detection handles most updates now).
+
 ## [1.0.3] - 2026-12-09
 
 ### Fixed
