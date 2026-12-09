@@ -38,6 +38,9 @@ local cachedObjectives     = {}   -- getMyObjectives result for cachedObjectives
 local cachedObjectivesQuest = nil  -- which quest cachedObjectives belongs to; render checks this before displaying
 local cachedCommonQuests   = {}   -- getCommonQuests result; populated by main loop, read by render (avoid per-frame TLO reads)
 local cachedNow            = 0    -- now() snapshot updated each tick; render reads this instead of calling mq.gettime() per row
+local lastKnownTitles      = {}   -- cheap title snapshot; full broadcast only fires when this changes
+local lastFullBroadcast    = 0    -- timestamp of last full broadcast; safety-net periodic refresh
+local BROADCAST_INTERVAL   = 60  -- seconds between full broadcasts when titles are stable (catches objective completions)
 
 -- ── Task collection ──────────────────────────────────────────────────────────
 -- Returns a flat array of task title strings (no objectives).
@@ -514,8 +517,9 @@ myServer = mq.TLO.EverQuest.Server() or ''
 broadcastPing()
 mq.delay(500)
 broadcastTasks()
+lastKnownTitles   = collectMyTitles()
+lastFullBroadcast = now()
 
-local tick = 0
 local lastCachedQuest = nil
 while running do
     mq.delay(1000)
@@ -559,14 +563,25 @@ while running do
     cachedCommonQuests = getCommonQuests()
 
     broadcastPing()
-    tick = tick + 1
-    if tick >= 10 and not didBroadcast then
-        tick = 0
+
+    -- Change detection: read titles cheaply (list read only, no window selection changes).
+    -- Only do a full broadcast (which clicks through Task Window selections to read objectives)
+    -- when the title list actually changed, or as a periodic safety net for objective completions.
+    local newTitles = collectMyTitles()
+    local titlesChanged = (#newTitles ~= #lastKnownTitles)
+    if not titlesChanged then
+        for i, t in ipairs(newTitles) do
+            if t ~= (lastKnownTitles[i] or '') then titlesChanged = true break end
+        end
+    end
+    local intervalElapsed = (cachedNow - lastFullBroadcast) >= BROADCAST_INTERVAL
+
+    if (titlesChanged or intervalElapsed) and not didBroadcast then
+        lastKnownTitles   = newTitles
+        lastFullBroadcast = cachedNow
         broadcastTasks()
         refreshObjectiveCache()
         lastCachedQuest = cachedObjectivesQuest
-    elseif tick >= 10 then
-        tick = 0
     end
 end
 
