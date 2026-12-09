@@ -3,6 +3,22 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.2] - 2026-12-08
+
+### Fixed
+
+- Replaced `os.time()` with `mq.gettime()` throughout — MQ scripts must not use `os.time()`.
+- Fixed truthy-string bug: `wnd()` / `list()` / `elemList()` return the string `"FALSE"` which is truthy in Lua. All window existence checks now use `.Open()`.
+- Removed unused `DONE_MARK` constant.
+- Fixed stale peer accumulation: peers that stop responding are now purged after 60 seconds using a safe collect-then-delete pattern (direct deletion during `pairs()` is undefined in Lua 5.1).
+- Fixed blind Task Window polling: the script previously clicked through Task Window selections every 10 seconds unconditionally. Now broadcasts only when the task title list actually changes, with a 60-second safety-net interval.
+- Fixed Actors usage: sends are now server-scoped so cross-server toons are never involved. New and restarted peers receive a direct point-to-point reply instead of a group-wide re-broadcast.
+- Fixed quick-restart detection: added a session ID to each heartbeat ping. If a peer restarts (even within the 15-second stale window), the changed session triggers an immediate data reply.
+- Fixed `mq.imgui.destroy` not being called on the early-exit path.
+- Fixed selection restore in `getObjectivesFromWindow` not guarding against the Task Window closing during the delay.
+- Fixed `collectMyTitles()` being called twice per tick — now computed once and reused for both change detection and the common-quest intersection.
+- Updated README to reflect current behaviour, timing, and T-type task status.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
