@@ -35,7 +35,7 @@ Run on every toon you want to track:
 /lua run quest_sync
 ```
 
-A small button window appears. Click it to open the main UI.
+The UI window opens automatically.
 
 ### Commands
 
@@ -61,4 +61,4 @@ Each toon broadcasts its task titles and objective statuses via the MQ Actors ma
 
 - The Task Window must be open (even minimized is fine) for T-type solo task objectives to populate
 - Objective data for T-type tasks is read from the Task Window UI and cached — it updates on each Broadcast
-- When the MQ2 Task TLO is updated to support T-type tasks natively the window fallback will be bypassed automatically
+- T-type task support via the Task Window is a workaround for MQ2 bug [#1058](https://github.com/macroquest/macroquest/issues/1058). A fix has been merged ([PR #1059](https://github.com/macroquest/macroquest/pull/1059)) and will be available after MacroQuest is rebuilt — the window fallback will be removed in a future release once the fix is widely shipped

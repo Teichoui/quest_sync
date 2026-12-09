@@ -3,7 +3,7 @@
 --
 -- Shows objectives for quests and solo tasks shared by multiple toons in the
 -- group.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
--- solo tasks that the Task TLO cannot see (MQ2 bug #1058).
+-- solo tasks (workaround for MQ2 bug #1058; fix merged in PR #1059).
 --
 -- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
 -- Run on every toon:  /lua run quest_sync
@@ -20,8 +20,9 @@ local mq     = require('mq')
 local actors = require('actors')
 require('ImGui')
 
-local STALE_SECS = 15          -- seconds before a peer's data is shown as stale
-local DONE_MARK  = '\xE2\x9C\x93'  -- UTF-8 checkmark (✓)
+local STALE_SECS  = 15   -- seconds before a peer's data is shown as stale
+local PURGE_SECS  = 60   -- seconds before a silent peer is removed from the list
+local function now() return math.floor(mq.gettime() / 1000) end
 
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
@@ -47,7 +48,7 @@ local function collectMyTitles()
     -- Primary: read titles from the Task Window UI (works for Q and T type)
     pcall(function()
         local wnd  = mq.TLO.Window('TaskWnd')
-        if not wnd or not wnd() then return end
+        if not wnd or not wnd.Open() then return end
         local list = wnd.Child('TASK_TaskList')
         if not list or not list() then return end
         for i = 1, 40 do
@@ -87,7 +88,7 @@ local function getObjectivesFromWindow(title)
     local windowAccessed = false
     pcall(function()
         local wnd  = mq.TLO.Window('TaskWnd')
-        if not wnd or not wnd() then return end
+        if not wnd or not wnd.Open() then return end
         local list = wnd.Child('TASK_TaskList')
         if not list or not list() then return end
 
@@ -219,9 +220,9 @@ local function broadcastPing()
     if mailbox then mailbox:send({ name = myName, server = myServer, ping = true }) end
     -- ensure self appears in peer list even if titles aren't loaded yet
     if not peers[myName] then
-        peers[myName] = { titles = {}, statuses = {}, updated = os.time() }
+        peers[myName] = { titles = {}, statuses = {}, updated = now() }
     else
-        peers[myName].updated = os.time()
+        peers[myName].updated = now()
     end
 end
 
@@ -231,7 +232,7 @@ local function broadcastTasks()
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
     if mailbox then mailbox:send({ name = myName, server = myServer, titles = titles, statuses = statuses }) end
-    peers[myName] = { titles = titles, statuses = statuses, updated = os.time() }
+    peers[myName] = { titles = titles, statuses = statuses, updated = now() }
 end
 
 -- ── Actors mailbox ───────────────────────────────────────────────────────────
@@ -246,12 +247,12 @@ local function on_message(message)
         if data.name and data.ping then
             -- Tiny presence announcement: add peer with empty titles if not already known
             local isNew  = not peers[data.name]
-            local wasStale = not isNew and (os.time() - (peers[data.name].updated or 0)) > STALE_SECS
+            local wasStale = not isNew and (now() - (peers[data.name].updated or 0)) > STALE_SECS
             if isNew then
-                peers[data.name] = { titles = {}, statuses = {}, updated = os.time() }
+                peers[data.name] = { titles = {}, statuses = {}, updated = now() }
                 needsBroadcastTitles = true
             else
-                peers[data.name].updated = os.time()
+                peers[data.name].updated = now()
                 if wasStale then
                     -- Peer likely restarted; clear reported so their next titles message triggers a fresh exchange
                     peers[data.name].reported = false
@@ -266,10 +267,10 @@ local function on_message(message)
             if peers[data.name] then
                 peers[data.name].titles   = data.titles
                 peers[data.name].statuses = data.statuses or {}
-                peers[data.name].updated  = os.time()
+                peers[data.name].updated  = now()
                 peers[data.name].reported = true
             else
-                peers[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = os.time(), reported = true }
+                peers[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
             end
             -- Respond with our own titles only the first time a peer reports
             if firstReport then
@@ -418,7 +419,7 @@ local function render()
                             for _, name in ipairs(names) do
                                 ImGui.TableNextColumn()
                                 local p     = peers[name]
-                                local stale = p and (os.time() - (p.updated or 0)) > STALE_SECS
+                                local stale = p and (now() - (p.updated or 0)) > STALE_SECS
 
                                 if stale then
                                     ImGui.TextColored(0.5, 0.5, 0.5, 1, '(?)')
@@ -457,7 +458,7 @@ local function render()
         end)
         for _, name in ipairs(footerNames) do
             local p     = peers[name]
-            local stale = p and (os.time() - (p.updated or 0)) > STALE_SECS
+            local stale = p and (now() - (p.updated or 0)) > STALE_SECS
             if name == myName then
                 ImGui.TextColored(1, 0.85, 0.3, 1, '  ' .. name)
             elseif stale then
@@ -534,6 +535,13 @@ while running do
     if selectedQuest ~= lastCachedQuest then
         refreshObjectiveCache()
         lastCachedQuest = cachedObjectivesQuest
+    end
+
+    -- Remove peers that have gone completely silent (disconnected/logged out)
+    for name, p in pairs(peers) do
+        if name ~= myName and (now() - (p.updated or 0)) > PURGE_SECS then
+            peers[name] = nil
+        end
     end
 
     -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
