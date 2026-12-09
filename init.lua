@@ -262,21 +262,18 @@ local function on_message(message)
         -- name so the check doesn't rely on the sender truthfully embedding their own name.
         if message.sender and message.sender.character == myName then return end
         if data.name and data.ping then
-            -- Tiny presence announcement: add peer with empty titles if not already known
-            local isNew    = not peers[data.name]
-            local wasStale = not isNew and (now() - (peers[data.name].updated or 0)) > STALE_SECS
+            -- Presence announcement sent once on startup.
+            -- Always reply so a peer that restarted quickly (within STALE_SECS)
+            -- gets our data immediately instead of waiting up to BROADCAST_INTERVAL.
+            local isNew = not peers[data.name]
             if isNew then
                 peers[data.name] = { titles = {}, statuses = {}, updated = now() }
-                -- Respond directly to this peer only — no need to re-broadcast to the whole group
-                replyTasks(message)
             else
-                peers[data.name].updated = now()
-                if wasStale then
-                    -- Peer likely restarted; clear reported so their next titles message triggers a fresh exchange
-                    peers[data.name].reported = false
-                    replyTasks(message)
-                end
+                peers[data.name].updated  = now()
+                -- Clear reported so their follow-up titles message triggers a fresh exchange
+                peers[data.name].reported = false
             end
+            replyTasks(message)   -- always reply; pings are startup-only, not periodic
         elseif data.name and data.titles then
             -- Title-only payload: update the peer's title list
             -- Use peer.reported (not title count) to decide whether to respond:
