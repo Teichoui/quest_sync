@@ -503,6 +503,8 @@ while myName == '' and nameWait < 10 do
 end
 if myName == '' then
     print('\ar[quest_sync]\ax Could not read character name after 10 seconds. Is a character logged in? Exiting.')
+    mq.imgui.destroy('QuestSync')
+    mailbox:unregister()
     mq.exit()
 end
 -- Re-resolve server now that TLOs are ready; the module-level capture may have been empty on fast load
