@@ -37,6 +37,7 @@ local selectedQuest        = nil  -- currently selected quest title in the combo
 local cachedObjectives     = {}   -- getMyObjectives result for cachedObjectivesQuest; populated by main loop, read by render
 local cachedObjectivesQuest = nil  -- which quest cachedObjectives belongs to; render checks this before displaying
 local cachedCommonQuests   = {}   -- getCommonQuests result; populated by main loop, read by render (avoid per-frame TLO reads)
+local cachedNow            = 0    -- now() snapshot updated each tick; render reads this instead of calling mq.gettime() per row
 
 -- ── Task collection ──────────────────────────────────────────────────────────
 -- Returns a flat array of task title strings (no objectives).
@@ -110,7 +111,7 @@ local function getObjectivesFromWindow(title)
 
         -- Read objectives from the element list
         local elemList = wnd.Child('TASK_TaskElementList')
-        if not elemList or not elemList() then
+        if not elemList or not elemList.Open() then
             -- Restore selection even on early exit so the user's view is not left changed
             if prevRow and prevRow > 0 then
                 mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
@@ -418,7 +419,7 @@ local function render()
                             for _, name in ipairs(names) do
                                 ImGui.TableNextColumn()
                                 local p     = peers[name]
-                                local stale = p and (now() - (p.updated or 0)) > STALE_SECS
+                                local stale = p and (cachedNow - (p.updated or 0)) > STALE_SECS
 
                                 if stale then
                                     ImGui.TextColored(0.5, 0.5, 0.5, 1, '(?)')
@@ -457,7 +458,7 @@ local function render()
         end)
         for _, name in ipairs(footerNames) do
             local p     = peers[name]
-            local stale = p and (now() - (p.updated or 0)) > STALE_SECS
+            local stale = p and (cachedNow - (p.updated or 0)) > STALE_SECS
             if name == myName then
                 ImGui.TextColored(1, 0.85, 0.3, 1, '  ' .. name)
             elseif stale then
@@ -515,6 +516,7 @@ local tick = 0
 local lastCachedQuest = nil
 while running do
     mq.delay(1000)
+    cachedNow = now()
     local didBroadcast = false
 
     if needsBroadcastTitles then
@@ -527,7 +529,11 @@ while running do
 
     if needsStartGroup then
         needsStartGroup = false
-        mq.cmd('/dgge /lua run quest_sync')
+        if mq.TLO.Plugin('MQ2DanNet').IsLoaded() then
+            mq.cmd('/dgge /lua run quest_sync')
+        else
+            printf('\ar[QS]\ax Start Group requires MQ2DanNet (not loaded).')
+        end
     end
 
     -- Refresh cached objectives whenever the selected quest changes
