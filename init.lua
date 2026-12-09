@@ -29,7 +29,7 @@ local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
 local openGUI         = true
 local running         = true   -- main-loop sentinel; separate from openGUI so hiding the window does not stop broadcasting
-local needsBroadcastTitles = false  -- set by on_message; triggers broadcastTasks() in main loop
+local needsBroadcastTitles = false  -- set by Broadcast button / /qs broadcast; triggers broadcastTasks() in main loop
 local needsStartGroup      = false  -- Start Group button; handled in main loop (mq.cmd not safe from render)
 local peers           = {}   -- [name] = { titles={str,...}, updated=time }
 local mailbox         = nil
@@ -219,9 +219,14 @@ local function refreshObjectiveCache()
 end
 
 -- ── Broadcast ────────────────────────────────────────────────────────────────
+-- Server-scoped address: Actors routes only to toons on the same server,
+-- so cross-server messages never arrive and the manual server filter in
+-- on_message is not needed for sends that use this address.
+local function serverAddr() return { server = myServer, mailbox = 'quest_sync' } end
+
 local function broadcastPing()
     if myName == '' then return end
-    if mailbox then mailbox:send({ name = myName, server = myServer, ping = true }) end
+    if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true }) end
     -- ensure self appears in peer list even if titles aren't loaded yet
     if not peers[myName] then
         peers[myName] = { titles = {}, statuses = {}, updated = now() }
@@ -235,8 +240,16 @@ local function broadcastTasks()
     objCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
-    if mailbox then mailbox:send({ name = myName, server = myServer, titles = titles, statuses = statuses }) end
+    if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses }) end
     peers[myName] = { titles = titles, statuses = statuses, updated = now() }
+end
+
+-- Send our current task list directly back to one peer (point-to-point, no group re-broadcast).
+local function replyTasks(message)
+    if myName == '' then return end
+    local titles   = peers[myName] and peers[myName].titles   or {}
+    local statuses = peers[myName] and peers[myName].statuses or {}
+    message:send({ name = myName, titles = titles, statuses = statuses })
 end
 
 -- ── Actors mailbox ───────────────────────────────────────────────────────────
@@ -244,23 +257,24 @@ local function on_message(message)
     local ok, err = pcall(function()
         local data = message.content
         if not data then return end
-        -- Actors reach all MQ instances on the network; ignore cross-server messages
-        if data.server and data.server ~= myServer then return end
-        -- Ignore messages from ourselves (Actors delivers broadcasts back to the sender)
-        if data.name and data.name == myName then return end
+        -- Ignore messages from ourselves (Actors delivers broadcasts back to the sender
+        -- even with a server-scoped address). Use message.sender rather than the payload
+        -- name so the check doesn't rely on the sender truthfully embedding their own name.
+        if message.sender and message.sender.character == myName then return end
         if data.name and data.ping then
             -- Tiny presence announcement: add peer with empty titles if not already known
-            local isNew  = not peers[data.name]
+            local isNew    = not peers[data.name]
             local wasStale = not isNew and (now() - (peers[data.name].updated or 0)) > STALE_SECS
             if isNew then
                 peers[data.name] = { titles = {}, statuses = {}, updated = now() }
-                needsBroadcastTitles = true
+                -- Respond directly to this peer only — no need to re-broadcast to the whole group
+                replyTasks(message)
             else
                 peers[data.name].updated = now()
                 if wasStale then
                     -- Peer likely restarted; clear reported so their next titles message triggers a fresh exchange
                     peers[data.name].reported = false
-                    needsBroadcastTitles = true
+                    replyTasks(message)
                 end
             end
         elseif data.name and data.titles then
@@ -276,9 +290,9 @@ local function on_message(message)
             else
                 peers[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
             end
-            -- Respond with our own titles only the first time a peer reports
+            -- Respond directly to this peer only the first time they report
             if firstReport then
-                needsBroadcastTitles = true
+                replyTasks(message)
             end
         end
     end)
