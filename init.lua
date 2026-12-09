@@ -27,6 +27,7 @@ local function now() return math.floor(mq.gettime() / 1000) end
 -- myName is resolved lazily after startup delay; captured here as a fallback.
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
+local mySessionId     = now()  -- unique per run; peers detect a changed value as a restart
 local openGUI         = true
 local running         = true   -- main-loop sentinel; separate from openGUI so hiding the window does not stop broadcasting
 local needsBroadcastTitles = false  -- set by Broadcast button / /qs broadcast; triggers broadcastTasks() in main loop
@@ -226,7 +227,7 @@ local function serverAddr() return { server = myServer, mailbox = 'quest_sync' }
 
 local function broadcastPing()
     if myName == '' then return end
-    if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true }) end
+    if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true, session = mySessionId }) end
     -- ensure self appears in peer list even if titles aren't loaded yet
     if not peers[myName] then
         peers[myName] = { titles = {}, statuses = {}, updated = now() }
@@ -262,24 +263,27 @@ local function on_message(message)
         -- name so the check doesn't rely on the sender truthfully embedding their own name.
         if message.sender and message.sender.character == myName then return end
         if data.name and data.ping then
-            -- Heartbeat presence ping sent every main-loop tick (~1 s).
-            -- Reply only when the peer is brand-new, or when they were previously stale
-            -- (last heard from more than STALE_SECS ago), which signals a restart.
-            -- Replying to every heartbeat from a known current peer would cause O(N²)
-            -- full-data traffic (N peers × N replies/sec).
-            local isNew    = not peers[data.name]
-            local wasStale = not isNew and (now() - (peers[data.name].updated or 0)) > STALE_SECS
+            -- Heartbeat ping sent every main-loop tick (~1 s).
+            -- data.session is set to the peer's startup timestamp; it changes on every restart.
+            -- Reply (and clear reported) when: peer is brand-new, session changed (restart
+            -- detected regardless of timing), or last heartbeat was stale (> STALE_SECS).
+            -- Do NOT reply to every steady-state heartbeat — that causes O(N²) traffic.
+            local p              = peers[data.name]
+            local isNew          = not p
+            local sessionChanged = not isNew and (p.session ~= data.session)
+            local wasStale       = not isNew and not sessionChanged
+                                   and (now() - (p.updated or 0)) > STALE_SECS
             if isNew then
-                peers[data.name] = { titles = {}, statuses = {}, updated = now() }
+                peers[data.name] = { titles = {}, statuses = {}, updated = now(), session = data.session }
                 replyTasks(message)
-            elseif wasStale then
-                -- Peer was silent long enough that they may have restarted; treat as new.
-                peers[data.name].updated  = now()
-                peers[data.name].reported = false
+            elseif sessionChanged or wasStale then
+                p.updated  = now()
+                p.session  = data.session
+                p.reported = false
                 replyTasks(message)
             else
-                -- Known current peer: just refresh the heartbeat timestamp.
-                peers[data.name].updated = now()
+                -- Known current peer, same session: just refresh heartbeat timestamp.
+                p.updated = now()
             end
         elseif data.name and data.titles then
             -- Title-only payload: update the peer's title list
