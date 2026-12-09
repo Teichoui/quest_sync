@@ -538,11 +538,14 @@ while running do
     end
 
     -- Remove peers that have gone completely silent (disconnected/logged out)
+    -- Collect first, delete after — modifying during pairs() is undefined in Lua 5.1
+    local toRemove = {}
     for name, p in pairs(peers) do
         if name ~= myName and (now() - (p.updated or 0)) > PURGE_SECS then
-            peers[name] = nil
+            toRemove[#toRemove + 1] = name
         end
     end
+    for _, name in ipairs(toRemove) do peers[name] = nil end
 
     -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
     cachedCommonQuests = getCommonQuests()
