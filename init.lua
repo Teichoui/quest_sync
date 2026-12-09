@@ -113,7 +113,8 @@ local function getObjectivesFromWindow(title)
         local elemList = wnd.Child('TASK_TaskElementList')
         if not elemList or not elemList.Open() then
             -- Restore selection even on early exit so the user's view is not left changed
-            if prevRow and prevRow > 0 then
+            -- Guard wnd.Open() in case the window was closed during the mq.delay above
+            if prevRow and prevRow > 0 and wnd and wnd.Open() then
                 mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
             end
             return
@@ -129,8 +130,8 @@ local function getObjectivesFromWindow(title)
             end
         end
 
-        -- Restore the user's previous selection
-        if prevRow and prevRow > 0 then
+        -- Restore the user's previous selection (guard in case window closed during mq.delay)
+        if prevRow and prevRow > 0 and wnd and wnd.Open() then
             mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
         end
     end)
