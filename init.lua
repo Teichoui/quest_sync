@@ -50,7 +50,7 @@ local function collectMyTitles()
         local wnd  = mq.TLO.Window('TaskWnd')
         if not wnd or not wnd.Open() then return end
         local list = wnd.Child('TASK_TaskList')
-        if not list or not list() then return end
+        if not list or not list.Open() then return end
         for i = 1, 40 do
             local ok, title = pcall(function() return list.List(i, 3)() end)
             if ok and title and title ~= '' and not seen[title] then
@@ -90,11 +90,10 @@ local function getObjectivesFromWindow(title)
         local wnd  = mq.TLO.Window('TaskWnd')
         if not wnd or not wnd.Open() then return end
         local list = wnd.Child('TASK_TaskList')
-        if not list or not list() then return end
+        if not list or not list.Open() then return end
 
         -- Remember the current selection so we can restore it afterward.
-        -- GetCurSel may not be a valid listbox TLO; guard with type check.
-        local prevRow = list.GetCurSel and list.GetCurSel() or nil
+        local prevRow = list.SelectedIndex and list.SelectedIndex() or nil
         if type(prevRow) ~= 'number' then prevRow = nil end
 
         -- Find the listbox row matching this title
@@ -562,4 +561,5 @@ while running do
     end
 end
 
+mq.imgui.destroy('QuestSync')
 mailbox:unregister()
