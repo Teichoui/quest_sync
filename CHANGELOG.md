@@ -3,6 +3,13 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.5] - 2026-12-09
+
+### Fixed
+
+- Fixed publish workflow domain URL pointing at `main` instead of `master`.
+- Corrected README: broadcast frequency now reflects real-time event detection with 30-second fallback, and sync scope clarified as any toon on the same server (not group members only).
+
 ## [1.0.4] - 2026-12-09
 
 ### Added
