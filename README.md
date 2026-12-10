@@ -79,9 +79,11 @@ MQ Actors uses Windows named pipes for local routing and TCP for cross-machine r
 
 ```ini
 [NetworkPeers]
-PC2=7781
-PC3=7781
+192.168.1.101=7781
+192.168.1.102=7781
 ```
+
+Replace the addresses with the actual LAN IP addresses of your other machines.
 
 MacroQuest.exe (the launcher) must stay running on every machine — it is the Actors router. If it closes, cross-machine sync stops silently.
 
