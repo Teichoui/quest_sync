@@ -88,5 +88,5 @@ MacroQuest.exe (the launcher) must stay running on every machine — it is the A
 ## Notes
 
 - The Task Window must be open (even minimized is fine) for T-type solo task objectives to populate
-- Objective data for T-type tasks is read from the Task Window UI and cached — it updates on each Broadcast
+- Objective data for T-type tasks is read from the Task Window UI and cached — it refreshes automatically on task updates and on each manual Broadcast
 - T-type task support via the Task Window is a workaround for MQ2 bug [#1058](https://github.com/macroquest/macroquest/issues/1058). A fix has been merged ([PR #1059](https://github.com/macroquest/macroquest/pull/1059)) and will be available after MacroQuest is rebuilt. The script is already written to use the Task TLO natively once the fix is in — the window fallback will be bypassed automatically with no changes needed
