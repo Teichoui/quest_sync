@@ -9,7 +9,7 @@ Real-time quest and task objective sync across your boxing crew.
 - Shows all tasks shared with any other toon on the same server running the script
 - Displays each objective's status per toon side-by-side so you can see who is ahead or behind
 - Supports both Q-type (Quest) and T-type (Solo Task) task entries
-- Peer list footer with stale-data indicators so you know whose data is fresh
+- Toon list footer with stale-data indicators so you know whose data is fresh
 - Broadcast, Start Group, and Stop buttons
 - Uses MQ Actors for sync (no DanNet observe spam, no polling)
 
@@ -55,7 +55,7 @@ To autostart on every login, add the following to your `server_charactername.cfg
 
 | Button | Description |
 |---|---|
-| **Broadcast** | Push your current task list and objective statuses to peers now |
+| **Broadcast** | Push your current task list and objective statuses to all toons now |
 | **Start Group** | Start quest_sync on all other group members via DanNet (`/dgge`). DanNet is used here because Actors can only message toons already running the script; DanNet can reach group members who haven't started it yet. Requires MQ2DanNet; a warning is printed if it is not loaded. |
 | **Stop** | Stop the script |
 
@@ -69,9 +69,9 @@ Task data updates in four situations:
 - **On join**: when a new toon is detected, it receives a direct point-to-point reply with your current data rather than a group-wide re-broadcast
 - **Every 30 seconds** as a safety net for cases where the EQ task-update message is suppressed
 
-If a toon restarts, the script detects the new session on the very first heartbeat and sends a fresh data reply immediately — even if it restarted within the 15-second stale window.
+If a toon restarts, the script detects the new session on the very first heartbeat and sends a fresh data reply immediately, even if it restarted within the 15-second stale window.
 
-Peers that stop responding are marked stale (greyed out with `(?)`) after 15 seconds and removed from the list entirely after 60 seconds.
+Toons that stop responding are marked stale (greyed out with `(?)`) after 15 seconds and removed from the list entirely after 60 seconds.
 
 ## Multi-PC boxing
 
@@ -92,5 +92,5 @@ MacroQuest.exe (the launcher) must stay running on every machine. It is the Acto
 ## Notes
 
 - The Task Window must be open (even minimized is fine) for T-type solo task objectives to populate
-- Objective data for T-type tasks is read from the Task Window UI and cached — it refreshes automatically on task updates and on each manual Broadcast
-- T-type task support via the Task Window is a workaround for MQ2 bug [#1058](https://github.com/macroquest/macroquest/issues/1058). A fix has been merged ([PR #1059](https://github.com/macroquest/macroquest/pull/1059)) and will be available after MacroQuest is rebuilt. The script is already written to use the Task TLO natively once the fix is in — the window fallback will be bypassed automatically with no changes needed
+- Objective data for T-type tasks is read from the Task Window UI and cached. It refreshes automatically on task updates and on each manual Broadcast
+- T-type task support via the Task Window is a workaround for MQ2 bug [#1058](https://github.com/macroquest/macroquest/issues/1058). A fix has been merged ([PR #1059](https://github.com/macroquest/macroquest/pull/1059)) and will be available after MacroQuest is rebuilt. The script is already written to use the Task TLO natively once the fix is in; the window fallback will be bypassed automatically with no changes needed

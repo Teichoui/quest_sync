@@ -1,8 +1,8 @@
 -- quest_sync.lua
 -- Real-time quest and task objective sync for MacroQuest boxing crews.
 --
--- Shows objectives for quests and solo tasks shared by multiple toons in the
--- group.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
+-- Shows objectives for quests and solo tasks shared by multiple toons on the
+-- same server.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
 -- solo tasks (workaround for MQ2 bug #1058; fix merged in PR #1059).
 --
 -- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
