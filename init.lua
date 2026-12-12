@@ -386,7 +386,7 @@ local function render()
         local commonQuests = cachedCommonQuests
 
         if #commonQuests == 0 then
-            ImGui.TextDisabled('No quests in common with group members yet.')
+            ImGui.TextDisabled('No quests in common with any peers yet.')
         else
             -- Validate selectedQuest is still in commonQuests
             if selectedQuest ~= nil then
@@ -479,7 +479,7 @@ local function render()
         ImGui.Separator()
 
         -- Peer list footer
-        ImGui.TextDisabled('Group members:')
+        ImGui.TextDisabled('Peers:')
         local footerNames = {}
         for name in pairs(peers) do table.insert(footerNames, name) end
         table.sort(footerNames, function(a, b)

@@ -11,7 +11,7 @@ Real-time quest and task objective sync across your boxing crew.
 - Supports both Q-type (Quest) and T-type (Solo Task) task entries
 - Peer list footer with stale-data indicators so you know whose data is fresh
 - Broadcast, Start Group, and Stop buttons
-- Uses MQ Actors for sync — no DanNet observe spam, no polling
+- Uses MQ Actors for sync (no DanNet observe spam, no polling)
 
 ## Requirements
 
@@ -56,17 +56,17 @@ To autostart on every login, add the following to your `server_charactername.cfg
 | Button | Description |
 |---|---|
 | **Broadcast** | Push your current task list and objective statuses to peers now |
-| **Start Group** | Start quest_sync on all other group members via DanNet (`/dgge`). DanNet is used here because Actors can only message toons already running the script — DanNet can reach group members who haven't started it yet. Requires MQ2DanNet; a warning is printed if it is not loaded. |
+| **Start Group** | Start quest_sync on all other group members via DanNet (`/dgge`). DanNet is used here because Actors can only message toons already running the script; DanNet can reach group members who haven't started it yet. Requires MQ2DanNet; a warning is printed if it is not loaded. |
 | **Stop** | Stop the script |
 
 ## How it works
 
-Each toon sends a heartbeat ping every second and broadcasts its task titles and objective statuses via the MQ Actors mailbox `quest_sync`. Actors messages are scoped to the current server, so toons on other servers are never involved. Any toon on the same server running the script will sync — not just group members. The UI shows only tasks that at least two toons share, with one column per toon and one row per objective.
+Each toon sends a heartbeat ping every second and broadcasts its task titles and objective statuses via the MQ Actors mailbox `quest_sync`. Actors messages are scoped to the current server, so toons on other servers are never involved. Any toon on the same server running the script will sync, not just group members. The UI shows only tasks that at least two toons share, with one column per toon and one row per objective.
 
 Task data updates in four situations:
 - **Immediately** when your task list changes (new task added or completed)
-- **Immediately** when any objective updates — EverQuest sends a chat message when a kill count increments, an item is looted, an NPC is hailed, etc., and the script reacts to it in real time
-- **On join** — when a new toon is detected, it receives a direct point-to-point reply with your current data rather than a group-wide re-broadcast
+- **Immediately** when any objective updates: EverQuest sends a chat message when a kill count increments, an item is looted, an NPC is hailed, etc., and the script reacts to it in real time
+- **On join**: when a new toon is detected, it receives a direct point-to-point reply with your current data rather than a group-wide re-broadcast
 - **Every 30 seconds** as a safety net for cases where the EQ task-update message is suppressed
 
 If a toon restarts, the script detects the new session on the very first heartbeat and sends a fresh data reply immediately — even if it restarted within the 15-second stale window.
@@ -75,7 +75,9 @@ Peers that stop responding are marked stale (greyed out with `(?)`) after 15 sec
 
 ## Multi-PC boxing
 
-MQ Actors uses Windows named pipes for local routing and TCP for cross-machine routing. If your crew is spread across multiple PCs, each machine needs a `[NetworkPeers]` entry in `MacroQuest.ini` pointing to the other machines. Without this, toons on different PCs will not see each other.
+MQ Actors uses Windows named pipes for local routing and TCP for cross-machine routing. On most home networks, MQ instances find each other automatically with no extra configuration needed.
+
+If toons on different PCs are not seeing each other, add a `[NetworkPeers]` section to `MacroQuest.ini` on each machine listing the other machines' LAN IP addresses:
 
 ```ini
 [NetworkPeers]
@@ -85,7 +87,7 @@ MQ Actors uses Windows named pipes for local routing and TCP for cross-machine r
 
 Replace the addresses with the actual LAN IP addresses of your other machines.
 
-MacroQuest.exe (the launcher) must stay running on every machine — it is the Actors router. If it closes, cross-machine sync stops silently.
+MacroQuest.exe (the launcher) must stay running on every machine. It is the Actors router; if it closes, cross-machine sync stops silently.
 
 ## Notes
 
