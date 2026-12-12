@@ -3,6 +3,14 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.6] - 2026-12-11
+
+### Fixed
+
+- Fixed UI labels: "Group members:" footer and "No quests in common with group members yet." now say "Peers:" and "peers" since the script syncs with any toon on the server, not just group members.
+- Rewrote Multi-PC boxing section: most users need no extra configuration; MQ auto-discovers instances on the same network. NetworkPeers entries are only needed when auto-discovery is blocked.
+- Removed em dashes from README.
+
 ## [1.0.5] - 2026-12-09
 
 ### Fixed
