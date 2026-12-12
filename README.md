@@ -75,9 +75,9 @@ Peers that stop responding are marked stale (greyed out with `(?)`) after 15 sec
 
 ## Multi-PC boxing
 
-MQ Actors uses Windows named pipes for local routing and TCP for cross-machine routing. On most home networks, MQ instances find each other automatically with no extra configuration needed.
+No extra setup is needed in most cases. MQ instances on the same network find each other automatically.
 
-If toons on different PCs are not seeing each other, add a `[NetworkPeers]` section to `MacroQuest.ini` on each machine listing the other machines' LAN IP addresses:
+If toons on different PCs are not syncing, you may need to add a `[NetworkPeers]` section to `MacroQuest.ini` on each machine. This tells Actors where to reach the other machines explicitly, and is usually only needed when auto-discovery is blocked (different subnets, VPNs, strict firewalls, etc.):
 
 ```ini
 [NetworkPeers]
@@ -87,7 +87,7 @@ If toons on different PCs are not seeing each other, add a `[NetworkPeers]` sect
 
 Replace the addresses with the actual LAN IP addresses of your other machines.
 
-MacroQuest.exe (the launcher) must stay running on every machine. It is the Actors router; if it closes, cross-machine sync stops silently.
+MacroQuest.exe (the launcher) must stay running on every machine. It is the Actors router; if it closes, cross-machine sync stops.
 
 ## Notes
 
