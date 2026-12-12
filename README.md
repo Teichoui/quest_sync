@@ -75,7 +75,7 @@ Peers that stop responding are marked stale (greyed out with `(?)`) after 15 sec
 
 ## Multi-PC boxing
 
-No extra setup is needed in most cases. MQ instances on the same network find each other automatically.
+No extra setup is needed in most cases. MQ instances on the same home network find each other automatically.
 
 If toons on different PCs are not syncing, you may need to add a `[NetworkPeers]` section to `MacroQuest.ini` on each machine. This tells Actors where to reach the other machines explicitly, and is usually only needed when auto-discovery is blocked (different subnets, VPNs, strict firewalls, etc.):
 
