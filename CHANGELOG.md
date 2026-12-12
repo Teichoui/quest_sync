@@ -7,7 +7,8 @@
 
 ### Fixed
 
-- Fixed UI labels: "Group members:" footer and "No quests in common with group members yet." now say "Peers:" and "peers" since the script syncs with any toon on the server, not just group members.
+- Updated the overlay footer to `Toons:` and the empty quest picker to `No quests in common with any toons yet.` Updated the README screenshot to match the current labels and buttons.
+- Clarified that the quest picker only shows quests and tasks your current toon shares with at least one other synced toon.
 - Rewrote Multi-PC boxing section: most users need no extra configuration; MQ auto-discovers instances on the same network. NetworkPeers entries are only needed when auto-discovery is blocked.
 - Removed em dashes from README.
 
