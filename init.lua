@@ -20,8 +20,10 @@ local mq     = require('mq')
 local actors = require('actors')
 require('ImGui')
 
-local STALE_SECS  = 15   -- seconds before a peer's data is shown as stale
-local PURGE_SECS  = 60   -- seconds before a silent peer is removed from the list
+local STALE_SECS       = 15   -- seconds before a peer's data is shown as stale
+local PURGE_SECS       = 60   -- seconds before a silent peer is removed from the list
+local TASK_SCAN_LIMIT  = 40   -- ceiling above actual client slots (1 task + 29 quests + 1 shared)
+local OBJ_SCAN_LIMIT   = 20   -- matches MAX_TASK_ELEMENTS in eqlib
 local function now() return math.floor(mq.gettime() / 1000) end
 
 -- myName is resolved lazily after startup delay; captured here as a fallback.
@@ -35,13 +37,13 @@ local needsStartGroup      = false  -- Start Group button; handled in main loop 
 local peers           = {}   -- [name] = { titles={str,...}, statuses={{},...}, updated=time, session=id, reported=bool }
 local mailbox         = nil
 local selectedQuest        = nil  -- currently selected quest title in the combo
-local cachedObjectives     = {}   -- getMyObjectives result for cachedObjectivesQuest; populated by main loop, read by render
-local cachedObjectivesQuest = nil  -- which quest cachedObjectives belongs to; render checks this before displaying
+local selectedQuestObjectives = {}   -- getMyObjectives result for objectivesCachedFor; populated by main loop, read by render
+local objectivesCachedFor     = nil  -- which quest selectedQuestObjectives belongs to; render checks this before displaying
 local cachedCommonQuests   = {}   -- getCommonQuests result; populated by main loop, read by render (avoid per-frame TLO reads)
 local cachedNow            = 0    -- now() snapshot updated each tick; render reads this instead of calling mq.gettime() per row
 local lastKnownTitles      = {}   -- cheap title snapshot; full broadcast only fires when this changes
 local lastFullBroadcast    = 0    -- timestamp of last full broadcast; safety-net periodic refresh
-local BROADCAST_INTERVAL   = 30  -- seconds between full broadcasts when titles are stable (fallback for objective completions)
+local BROADCAST_INTERVAL_SECS = 30  -- seconds between full broadcasts when titles are stable (fallback for objective completions)
 
 -- ── Task collection ──────────────────────────────────────────────────────────
 -- Returns a flat array of task title strings (no objectives).
@@ -51,27 +53,31 @@ local function collectMyTitles()
     local seen   = {}
 
     -- Primary: read titles from the Task Window UI (works for Q and T type)
-    pcall(function()
-        local wnd  = mq.TLO.Window('TaskWnd')
-        if not wnd or not wnd.Open() then return end
-        local list = wnd.Child('TASK_TaskList')
-        if not list or not list.Open() then return end
-        for i = 1, 40 do
-            local ok, title = pcall(function() return list.List(i, 3)() end)
-            if ok and title and title ~= '' and not seen[title] then
-                seen[title] = true
-                table.insert(titles, title)
+    local ok_wnd, wndOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
+    if not ok_wnd then print(('[quest_sync] TaskWnd.Open error: %s'):format(tostring(wndOpen))) end
+    if ok_wnd and wndOpen then
+        local ok_list, listOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskList').Open() end)
+        if not ok_list then print(('[quest_sync] TASK_TaskList.Open error: %s'):format(tostring(listOpen))) end
+        if ok_list and listOpen then
+            local list = mq.TLO.Window('TaskWnd').Child('TASK_TaskList')
+            for i = 1, TASK_SCAN_LIMIT do
+                local ok, title = pcall(function() return list.List(i, 3)() end)
+                if not ok then print(('[quest_sync] title list read error row %d: %s'):format(i, tostring(title))) break end
+                if title and title ~= '' and not seen[title] then
+                    seen[title] = true
+                    table.insert(titles, title)
+                end
             end
         end
-    end)
+    end
 
     -- Fallback: Task TLO (in case window is closed or inaccessible)
     if #titles == 0 then
-        for i = 1, 40 do
+        for i = 1, TASK_SCAN_LIMIT do
             local ok, title = pcall(function()
-                local t = mq.TLO.Task(i)
-                if not t then return nil end
-                return t.Title()
+                local task = mq.TLO.Task(i)
+                if not task then return nil end
+                return task.Title()
             end)
             if ok and title and title ~= '' and not seen[title] then
                 seen[title] = true
@@ -84,64 +90,68 @@ local function collectMyTitles()
 end
 
 -- ── Window-based objective reader (fallback for T-type tasks) ────────────────
-local objCache = {}  -- [title] = { {instruction, status}, ... }
+local taskWindowCache = {}  -- [title] = { {instruction, status}, ... }
 
 local function getObjectivesFromWindow(title)
-    if objCache[title] ~= nil then return objCache[title] end
+    if taskWindowCache[title] ~= nil then return taskWindowCache[title] end
 
     local objectives = {}
-    local windowAccessed = false
-    pcall(function()
-        local wnd  = mq.TLO.Window('TaskWnd')
-        if not wnd or not wnd.Open() then return end
-        local list = wnd.Child('TASK_TaskList')
-        if not list or not list.Open() then return end
 
-        -- Remember the current selection so we can restore it afterward.
-        local prevRow = list.SelectedIndex and list.SelectedIndex() or nil
-        if type(prevRow) ~= 'number' then prevRow = nil end
+    local ok_wnd, wndOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
+    if not ok_wnd then print(('[quest_sync] TaskWnd.Open error: %s'):format(tostring(wndOpen))) return objectives end
+    if not wndOpen then return objectives end
 
-        -- Find the listbox row matching this title
-        local targetRow = nil
-        for i = 1, 40 do
-            local ok, t = pcall(function() return list.List(i, 3)() end)
-            if ok and t == title then targetRow = i break end
-        end
-        if not targetRow then return end
+    local ok_list, listOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskList').Open() end)
+    if not ok_list then print(('[quest_sync] TASK_TaskList.Open error: %s'):format(tostring(listOpen))) return objectives end
+    if not listOpen then return objectives end
 
-        -- Select the row to populate the objective panel
-        mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', targetRow)
-        mq.delay(100)  -- wait for EQ's game frame to populate TASK_TaskElementList (doevents() is not enough)
+    local list = mq.TLO.Window('TaskWnd').Child('TASK_TaskList')
 
-        -- Read objectives from the element list
-        local elemList = wnd.Child('TASK_TaskElementList')
-        if not elemList or not elemList.Open() then
-            -- Restore selection even on early exit so the user's view is not left changed
-            -- Guard wnd.Open() in case the window was closed during the mq.delay above
-            if prevRow and prevRow > 0 and wnd and wnd.Open() then
-                mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
-            end
-            return
-        end
-        windowAccessed = true  -- elemList confirmed open; safe to cache result
-        for j = 1, 20 do
-            local ok1, instr  = pcall(function() return elemList.List(j, 1)() end)
-            local ok2, status = pcall(function() return elemList.List(j, 2)() end)
-            if ok1 and instr and instr ~= '' then
-                table.insert(objectives, { instruction = instr, status = (ok2 and status) or '' })
+    -- Remember the current selection so we can restore it afterward.
+    local ok_sel, prevRow = pcall(function() return list.SelectedIndex() end)
+    if not ok_sel then print(('[quest_sync] SelectedIndex error: %s'):format(tostring(prevRow))) end
+    if type(prevRow) ~= 'number' then prevRow = nil end
+
+    -- Find the listbox row matching this title
+    local targetRow = nil
+    for i = 1, TASK_SCAN_LIMIT do
+        local ok, rowTitle = pcall(function() return list.List(i, 3)() end)
+        if not ok then print(('[quest_sync] task list read error row %d: %s'):format(i, tostring(rowTitle))) break end
+        if rowTitle == title then targetRow = i break end
+    end
+    if not targetRow then return objectives end
+
+    -- Select the row to populate the objective panel
+    mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', targetRow)
+    mq.delay(100)  -- wait for EQ's game frame to populate TASK_TaskElementList (doevents() is not enough)
+
+    -- Read objectives from the element list (window may have closed during the delay)
+    local ok_elem, elemOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskElementList').Open() end)
+    if not ok_elem then print(('[quest_sync] TASK_TaskElementList.Open error: %s'):format(tostring(elemOpen))) end
+    if ok_elem and elemOpen then
+        local elemList = mq.TLO.Window('TaskWnd').Child('TASK_TaskElementList')
+        for objIdx = 1, OBJ_SCAN_LIMIT do
+            local instrOk, instrText   = pcall(function() return elemList.List(objIdx, 1)() end)
+            local statusOk, statusText = pcall(function() return elemList.List(objIdx, 2)() end)
+            if not instrOk then print(('[quest_sync] objective read error row %d: %s'):format(objIdx, tostring(instrText))) break end
+            if not statusOk then print(('[quest_sync] status read error row %d: %s'):format(objIdx, tostring(statusText))) end
+            if instrText and instrText ~= '' then
+                table.insert(objectives, { instruction = instrText, status = statusText or '' })
             else
                 break
             end
         end
+        taskWindowCache[title] = objectives
+    end
 
-        -- Restore the user's previous selection (guard in case window closed during mq.delay)
-        if prevRow and prevRow > 0 and wnd and wnd.Open() then
+    -- Restore the user's previous selection
+    if prevRow and prevRow > 0 then
+        local ok_reopen, stillOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
+        if ok_reopen and stillOpen then
             mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
         end
-    end)
+    end
 
-    -- Only cache when the window was accessible; if the window was closed, don't cache so we retry next call
-    if windowAccessed then objCache[title] = objectives end
     return objectives
 end
 
@@ -154,20 +164,20 @@ local function collectMyStatuses(titles)
         statuses[idx] = {}
 
         -- Try Task TLO first (works for Q-type)
-        for i = 1, 40 do
+        for i = 1, TASK_SCAN_LIMIT do
             local ok, result = pcall(function()
-                local t = mq.TLO.Task(i)
-                if not t then return nil end
-                if t.Title() ~= title then return nil end
-                local s = {}
-                local j = 1
-                while j <= 20 do
-                    local obj = t.Objective(j)
+                local task = mq.TLO.Task(i)
+                if not task then return nil end
+                if task.Title() ~= title then return nil end
+                local statusList = {}
+                local objIdx = 1
+                while objIdx <= OBJ_SCAN_LIMIT do
+                    local obj = task.Objective(objIdx)
                     if not obj or not obj.Instruction() or obj.Instruction() == '' then break end
-                    table.insert(s, obj.Status() or '')
-                    j = j + 1
+                    table.insert(statusList, obj.Status() or '')
+                    objIdx = objIdx + 1
                 end
-                return s
+                return statusList
             end)
             if ok and result then
                 statuses[idx] = result
@@ -189,18 +199,18 @@ end
 -- Reads objectives for a specific quest from THIS toon's own TLOs (not peers).
 local function getMyObjectives(title)
     -- Try Task TLO first (works for Q-type)
-    for i = 1, 40 do
+    for i = 1, TASK_SCAN_LIMIT do
         local ok, result = pcall(function()
-            local t = mq.TLO.Task(i)
-            if not t then return nil end
-            if t.Title() ~= title then return nil end
+            local task = mq.TLO.Task(i)
+            if not task then return nil end
+            if task.Title() ~= title then return nil end
             local objectives = {}
-            local j = 1
-            while j <= 20 do
-                local obj = t.Objective(j)
+            local objIdx = 1
+            while objIdx <= OBJ_SCAN_LIMIT do
+                local obj = task.Objective(objIdx)
                 if not obj or not obj.Instruction() or obj.Instruction() == '' then break end
                 table.insert(objectives, { instruction = obj.Instruction(), status = obj.Status() or '' })
-                j = j + 1
+                objIdx = objIdx + 1
             end
             return objectives
         end)
@@ -211,17 +221,17 @@ local function getMyObjectives(title)
     return getObjectivesFromWindow(title)
 end
 
--- Snapshots selectedQuest and refreshes cachedObjectives/cachedObjectivesQuest.
+-- Snapshots selectedQuest and refreshes selectedQuestObjectives/objectivesCachedFor.
 -- Must only be called from the main loop (getMyObjectives yields via mq.delay).
 local function refreshObjectiveCache()
     local quest = selectedQuest  -- snapshot before any yield so a mid-read combo change can't mislabel results
-    cachedObjectives      = quest and getMyObjectives(quest) or {}
-    cachedObjectivesQuest = quest
+    selectedQuestObjectives = quest and getMyObjectives(quest) or {}
+    objectivesCachedFor     = quest
 end
 
 -- ── Broadcast ────────────────────────────────────────────────────────────────
 -- Server-scoped address keeps routing to same-server toons only. The server
--- field is also embedded in every payload so on_message can filter as a
+-- field is also embedded in every payload so onMessage can filter as a
 -- second line of defense if routing ever misbehaves.
 local function serverAddr() return { server = myServer, mailbox = 'quest_sync' } end
 
@@ -238,7 +248,7 @@ end
 
 local function broadcastTasks()
     if myName == '' then return end
-    objCache = {}  -- invalidate before re-reading so completed objectives are not served stale
+    taskWindowCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = collectMyStatuses(titles)
     if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses, server = myServer }) end
@@ -258,7 +268,7 @@ local function replyTasks(message)
 end
 
 -- ── Actors mailbox ───────────────────────────────────────────────────────────
-local function on_message(message)
+local function onMessage(message)
     local ok, err = pcall(function()
         local data = message.content
         if not data then return end
@@ -310,7 +320,7 @@ local function on_message(message)
         end
     end)
     if not ok then
-        print(('[quest_sync] on_message error: %s'):format(tostring(err)))
+        print(('[quest_sync] onMessage error: %s'):format(tostring(err)))
     end
 end
 
@@ -318,8 +328,8 @@ end
 -- Returns the index of quest in a peer's titles array, or nil if not found.
 local function findTitleIndex(titles, quest)
     if not titles then return nil end
-    for i, t in ipairs(titles) do
-        if t == quest then return i end
+    for i, title in ipairs(titles) do
+        if title == quest then return i end
     end
     return nil
 end
@@ -335,13 +345,13 @@ local function getCommonQuests(myTitles)
     if #myTitles == 0 then return {} end
 
     local mySet = {}
-    for _, t in ipairs(myTitles) do mySet[t] = true end
+    for _, title in ipairs(myTitles) do mySet[title] = true end
 
     local inOtherPeer = {}
     for name, p in pairs(peers) do
         if name ~= myName and hasTasks(p) then
-            for _, t in ipairs(p.titles) do
-                if mySet[t] then inOtherPeer[t] = true end
+            for _, title in ipairs(p.titles) do
+                if mySet[title] then inOtherPeer[title] = true end
             end
         end
     end
@@ -391,8 +401,8 @@ local function render()
             -- Validate selectedQuest is still in commonQuests
             if selectedQuest ~= nil then
                 local stillValid = false
-                for _, q in ipairs(commonQuests) do
-                    if q == selectedQuest then stillValid = true break end
+                for _, quest in ipairs(commonQuests) do
+                    if quest == selectedQuest then stillValid = true break end
                 end
                 if not stillValid then selectedQuest = nil end
             end
@@ -400,10 +410,10 @@ local function render()
             -- Quest picker combo
             local previewLabel = selectedQuest or '(select a quest)'
             if ImGui.BeginCombo('Quest', previewLabel) then
-                for _, q in ipairs(commonQuests) do
-                    local isSelected = (selectedQuest == q)
-                    if ImGui.Selectable(q, isSelected) then
-                        selectedQuest = q
+                for _, quest in ipairs(commonQuests) do
+                    local isSelected = (selectedQuest == quest)
+                    if ImGui.Selectable(quest, isSelected) then
+                        selectedQuest = quest
                     end
                 end
                 ImGui.EndCombo()
@@ -415,7 +425,7 @@ local function render()
 
                 -- Use objectives pre-fetched by the main loop (getMyObjectives must not run from render).
                 -- Guard against a stale cache from a previous quest selection.
-                local myObjectives = (cachedObjectivesQuest == selectedQuest) and cachedObjectives or {}
+                local myObjectives = (objectivesCachedFor == selectedQuest) and selectedQuestObjectives or {}
 
                 -- Sort toon names: self first, then alphabetical (exclude peers with no titles)
                 local names = {}
@@ -442,7 +452,7 @@ local function render()
                         ImGui.TableNextColumn()
                         ImGui.TextDisabled('(no objectives found)')
                     else
-                        for obj_idx, obj in ipairs(myObjectives) do
+                        for objIdx, obj in ipairs(myObjectives) do
                             ImGui.TableNextRow()
                             ImGui.TableNextColumn()
                             ImGui.TextWrapped(obj.instruction)
@@ -460,7 +470,7 @@ local function render()
                                 else
                                     local qi = findTitleIndex(p and p.titles, selectedQuest)
                                     if qi then
-                                        local pstat = p.statuses and p.statuses[qi] and p.statuses[qi][obj_idx]
+                                        local pstat = p.statuses and p.statuses[qi] and p.statuses[qi][objIdx]
                                         local display = (pstat and pstat ~= '') and pstat or '?'
                                         ImGui.Text(display)
                                     else
@@ -522,7 +532,7 @@ mq.bind('/qs', function(arg)
 end)
 
 -- ── Main ─────────────────────────────────────────────────────────────────────
-mailbox = actors.register('quest_sync', on_message)
+mailbox = actors.register('quest_sync', onMessage)
 mq.event('taskUpdate', "#*#Your task '#1#' has been updated#*#", onTaskUpdate)
 mq.imgui.init('QuestSync', render)
 
@@ -561,7 +571,7 @@ while running do
         lastKnownTitles   = peers[myName] and peers[myName].titles or {}
         lastFullBroadcast = cachedNow
         refreshObjectiveCache()
-        lastCachedQuest = cachedObjectivesQuest
+        lastCachedQuest = objectivesCachedFor
         didBroadcast = true
     end
 
@@ -577,7 +587,7 @@ while running do
     -- Refresh cached objectives whenever the selected quest changes
     if selectedQuest ~= lastCachedQuest then
         refreshObjectiveCache()
-        lastCachedQuest = cachedObjectivesQuest
+        lastCachedQuest = objectivesCachedFor
     end
 
     -- Remove peers that have gone completely silent (disconnected/logged out)
@@ -603,11 +613,11 @@ while running do
     -- when the title list actually changed, or as a periodic safety net for objective completions.
     local titlesChanged = (#newTitles ~= #lastKnownTitles)
     if not titlesChanged then
-        for i, t in ipairs(newTitles) do
-            if t ~= (lastKnownTitles[i] or '') then titlesChanged = true break end
+        for i, title in ipairs(newTitles) do
+            if title ~= (lastKnownTitles[i] or '') then titlesChanged = true break end
         end
     end
-    local intervalElapsed = (cachedNow - lastFullBroadcast) >= BROADCAST_INTERVAL
+    local intervalElapsed = (cachedNow - lastFullBroadcast) >= BROADCAST_INTERVAL_SECS
 
     if (titlesChanged or intervalElapsed) and not didBroadcast then
         lastFullBroadcast = cachedNow
@@ -616,7 +626,7 @@ while running do
         -- so newTitles (computed before the call) may no longer match what was sent.
         lastKnownTitles   = peers[myName] and peers[myName].titles or {}
         refreshObjectiveCache()
-        lastCachedQuest = cachedObjectivesQuest
+        lastCachedQuest = objectivesCachedFor
     end
 end
 

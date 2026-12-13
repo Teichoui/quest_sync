@@ -3,6 +3,17 @@
 <!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
      workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
 
+## [1.0.7] - 2026-12-12
+
+### Changed
+
+- Replaced magic numbers `40` and `20` with named constants `TASK_SCAN_LIMIT` and `OBJ_SCAN_LIMIT` for clarity.
+- Renamed `objCache` to `taskWindowCache` and `cachedObjectives` to `selectedQuestObjectives` to distinguish the persistent window-read cache from the per-frame render snapshot.
+- Renamed `ok1`/`ok2` to `instrOk`/`statusOk` and loop variable `t` to `task` or `title` depending on context.
+- Renamed `on_message` to `onMessage` for camelCase consistency.
+- Renamed `BROADCAST_INTERVAL` to `BROADCAST_INTERVAL_SECS` for suffix consistency.
+- Added error logging to the outer pcall in `getObjectivesFromWindow` so unexpected crashes are visible in the MQ console.
+
 ## [1.0.6] - 2026-12-11
 
 ### Fixed
