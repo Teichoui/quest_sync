@@ -1,9 +1,9 @@
--- quest_sync.lua
+-- quest_sync/init.lua
 -- Real-time quest and task objective sync for MacroQuest boxing crews.
 --
 -- Shows objectives for quests and solo tasks shared by multiple toons on the
 -- same server.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
--- solo tasks (workaround for MQ2 bug #1058; fix merged in PR #1059).
+-- solo tasks on MQ builds without PR #1059, where the Task TLO does not return them.
 --
 -- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
 -- Run on every toon:  /lua run quest_sync
@@ -20,69 +20,65 @@ local mq     = require('mq')
 local actors = require('actors')
 require('ImGui')
 
-local STALE_SECS       = 15   -- seconds before a peer's data is shown as stale
-local PURGE_SECS       = 60   -- seconds before a silent peer is removed from the list
-local TASK_SCAN_LIMIT  = 40   -- ceiling above actual client slots (1 task + 29 quests + 1 shared)
-local OBJ_SCAN_LIMIT   = 20   -- matches MAX_TASK_ELEMENTS in eqlib
+local STALE_SECS       = 15   -- seconds before a toon's data is shown as stale
+local PURGE_SECS       = 60   -- seconds before a silent toon is removed from the list
+local TASK_SLOTS       = 31   -- 1 shared + 1 task + 29 quests; older MQ builds can have empty slots between quests
+local MAX_OBJECTIVES   = 20   -- matches MAX_TASK_ELEMENTS in eqlib
 local function now() return math.floor(mq.gettime() / 1000) end
 
--- myName is resolved lazily after startup delay; captured here as a fallback.
+-- myName can be empty this early; the Main section retries until it is available.
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
 local mySessionId     = mq.gettime()  -- millisecond precision; survives same-second restart
 local openGUI         = true
 local running         = true   -- main-loop sentinel; separate from openGUI so hiding the window does not stop broadcasting
-local needsBroadcastTitles = false  -- set by Broadcast button / /qs broadcast; triggers broadcastTasks() in main loop
+local needsTaskBroadcast   = false  -- set by Broadcast button, /qs broadcast, or an update for an unknown task; triggers broadcastTasks() in main loop
+local updatedTitles        = {}     -- set of task titles EQ reported as updated; main loop re-reads only these
 local needsStartGroup      = false  -- Start Group button; handled in main loop (mq.cmd not safe from render)
-local peers           = {}   -- [name] = { titles={str,...}, statuses={{},...}, updated=time, session=id, reported=bool }
+local toons           = {}   -- [name] = { titles={str,...}, statuses={{},...}, updated=time, session=id, reported=bool }
 local mailbox         = nil
 local selectedQuest        = nil  -- currently selected quest title in the combo
 local selectedQuestObjectives = {}   -- getMyObjectives result for objectivesCachedFor; populated by main loop, read by render
 local objectivesCachedFor     = nil  -- which quest selectedQuestObjectives belongs to; render checks this before displaying
 local cachedCommonQuests   = {}   -- getCommonQuests result; populated by main loop, read by render (avoid per-frame TLO reads)
 local cachedNow            = 0    -- now() snapshot updated each tick; render reads this instead of calling mq.gettime() per row
-local lastKnownTitles      = {}   -- cheap title snapshot; full broadcast only fires when this changes
+local lastKnownTitles      = {}   -- titles sent in the last full broadcast; a difference triggers a new one
 local lastFullBroadcast    = 0    -- timestamp of last full broadcast; safety-net periodic refresh
 local BROADCAST_INTERVAL_SECS = 30  -- seconds between full broadcasts when titles are stable (fallback for objective completions)
 
 -- ── Task collection ──────────────────────────────────────────────────────────
+-- Returns a Task Window child control, or nil when the window is closed.
+local function getTaskWndChild(childName)
+    local child = mq.TLO.Window('TaskWnd/' .. childName)
+    if mq.TLO.Window('TaskWnd').Open() and child.Open() then return child end
+    return nil
+end
+
 -- Returns a flat array of task title strings (no objectives).
--- Reads from TaskWnd listbox (col 3) to capture T-type tasks that Task TLO misses.
+-- Reads from TaskWnd listbox (col 3) to capture T-type tasks that Task TLO misses on older MQ builds.
 local function collectMyTitles()
     local titles = {}
     local seen   = {}
 
+    local function addTitle(title)
+        if title and title ~= '' and not seen[title] then
+            seen[title] = true
+            table.insert(titles, title)
+        end
+    end
+
     -- Primary: read titles from the Task Window UI (works for Q and T type)
-    local ok_wnd, wndOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
-    if not ok_wnd then print(('[quest_sync] TaskWnd.Open error: %s'):format(tostring(wndOpen))) end
-    if ok_wnd and wndOpen then
-        local ok_list, listOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskList').Open() end)
-        if not ok_list then print(('[quest_sync] TASK_TaskList.Open error: %s'):format(tostring(listOpen))) end
-        if ok_list and listOpen then
-            local list = mq.TLO.Window('TaskWnd').Child('TASK_TaskList')
-            for i = 1, TASK_SCAN_LIMIT do
-                local ok, title = pcall(function() return list.List(i, 3)() end)
-                if not ok then print(('[quest_sync] title list read error row %d: %s'):format(i, tostring(title))) break end
-                if title and title ~= '' and not seen[title] then
-                    seen[title] = true
-                    table.insert(titles, title)
-                end
-            end
+    local taskList = getTaskWndChild('TASK_TaskList')
+    if taskList then
+        for row = 1, taskList.Items() do
+            addTitle(taskList.List(row, 3)())
         end
     end
 
     -- Fallback: Task TLO (in case window is closed or inaccessible)
     if #titles == 0 then
-        for i = 1, TASK_SCAN_LIMIT do
-            local ok, title = pcall(function()
-                local task = mq.TLO.Task(i)
-                if not task then return nil end
-                return task.Title()
-            end)
-            if ok and title and title ~= '' and not seen[title] then
-                seen[title] = true
-                table.insert(titles, title)
-            end
+        for slot = 1, TASK_SLOTS do
+            addTitle(mq.TLO.Task(slot).Title())
         end
     end
 
@@ -93,132 +89,73 @@ end
 local taskWindowCache = {}  -- [title] = { {instruction, status}, ... }
 
 local function getObjectivesFromWindow(title)
-    if taskWindowCache[title] ~= nil then return taskWindowCache[title] end
+    if taskWindowCache[title] then return taskWindowCache[title] end
 
     local objectives = {}
-
-    local ok_wnd, wndOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
-    if not ok_wnd then print(('[quest_sync] TaskWnd.Open error: %s'):format(tostring(wndOpen))) return objectives end
-    if not wndOpen then return objectives end
-
-    local ok_list, listOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskList').Open() end)
-    if not ok_list then print(('[quest_sync] TASK_TaskList.Open error: %s'):format(tostring(listOpen))) return objectives end
-    if not listOpen then return objectives end
-
-    local list = mq.TLO.Window('TaskWnd').Child('TASK_TaskList')
-
-    -- Remember the current selection so we can restore it afterward.
-    local ok_sel, prevRow = pcall(function() return list.SelectedIndex() end)
-    if not ok_sel then print(('[quest_sync] SelectedIndex error: %s'):format(tostring(prevRow))) end
-    if type(prevRow) ~= 'number' then prevRow = nil end
+    local taskList = getTaskWndChild('TASK_TaskList')
+    if not taskList then return objectives end
 
     -- Find the listbox row matching this title
     local targetRow = nil
-    for i = 1, TASK_SCAN_LIMIT do
-        local ok, rowTitle = pcall(function() return list.List(i, 3)() end)
-        if not ok then print(('[quest_sync] task list read error row %d: %s'):format(i, tostring(rowTitle))) break end
-        if rowTitle == title then targetRow = i break end
+    for row = 1, taskList.Items() do
+        if taskList.List(row, 3)() == title then
+            targetRow = row
+            break
+        end
     end
     if not targetRow then return objectives end
+
+    -- Remember the current selection so we can restore it afterward.
+    local previousRow = taskList.SelectedIndex() or 0
 
     -- Select the row to populate the objective panel
     mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', targetRow)
     mq.delay(100)  -- wait for EQ's game frame to populate TASK_TaskElementList (doevents() is not enough)
 
     -- Read objectives from the element list (window may have closed during the delay)
-    local ok_elem, elemOpen = pcall(function() return mq.TLO.Window('TaskWnd').Child('TASK_TaskElementList').Open() end)
-    if not ok_elem then print(('[quest_sync] TASK_TaskElementList.Open error: %s'):format(tostring(elemOpen))) end
-    if ok_elem and elemOpen then
-        local elemList = mq.TLO.Window('TaskWnd').Child('TASK_TaskElementList')
-        for objIdx = 1, OBJ_SCAN_LIMIT do
-            local instrOk, instrText   = pcall(function() return elemList.List(objIdx, 1)() end)
-            local statusOk, statusText = pcall(function() return elemList.List(objIdx, 2)() end)
-            if not instrOk then print(('[quest_sync] objective read error row %d: %s'):format(objIdx, tostring(instrText))) break end
-            if not statusOk then print(('[quest_sync] status read error row %d: %s'):format(objIdx, tostring(statusText))) end
-            if instrText and instrText ~= '' then
-                table.insert(objectives, { instruction = instrText, status = statusText or '' })
-            else
-                break
-            end
+    local objectiveList = getTaskWndChild('TASK_TaskElementList')
+    if objectiveList then
+        for row = 1, objectiveList.Items() do
+            local instruction = objectiveList.List(row, 1)() or ''
+            if instruction == '' then break end
+            table.insert(objectives, { instruction = instruction, status = objectiveList.List(row, 2)() or '' })
         end
         taskWindowCache[title] = objectives
     end
 
     -- Restore the user's previous selection
-    if prevRow and prevRow > 0 then
-        local ok_reopen, stillOpen = pcall(function() return mq.TLO.Window('TaskWnd').Open() end)
-        if ok_reopen and stillOpen then
-            mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', prevRow)
-        end
+    if previousRow > 0 and getTaskWndChild('TASK_TaskList') then
+        mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', previousRow)
     end
 
     return objectives
 end
 
 -- ── Objective collectors ─────────────────────────────────────────────────────
--- Returns a parallel array of status arrays matching the titles array.
--- statuses[i] = { 'Done', '0/1', ... } for titles[i].
-local function collectMyStatuses(titles)
-    local statuses = {}
-    for idx, title in ipairs(titles) do
-        statuses[idx] = {}
-
-        -- Try Task TLO first (works for Q-type)
-        for i = 1, TASK_SCAN_LIMIT do
-            local ok, result = pcall(function()
-                local task = mq.TLO.Task(i)
-                if not task then return nil end
-                if task.Title() ~= title then return nil end
-                local statusList = {}
-                local objIdx = 1
-                while objIdx <= OBJ_SCAN_LIMIT do
-                    local obj = task.Objective(objIdx)
-                    if not obj or not obj.Instruction() or obj.Instruction() == '' then break end
-                    table.insert(statusList, obj.Status() or '')
-                    objIdx = objIdx + 1
-                end
-                return statusList
-            end)
-            if ok and result then
-                statuses[idx] = result
-                break
-            end
-        end
-
-        -- Fallback: window-based for T-type tasks
-        if #statuses[idx] == 0 then
-            local objs = getObjectivesFromWindow(title)
-            for _, obj in ipairs(objs) do
-                table.insert(statuses[idx], obj.status)
-            end
-        end
+-- Reads objectives for a specific quest from THIS toon's own task data (not other toons).
+local function getMyObjectives(title)
+    -- Try Task TLO first (Q-type on every build, T-type on newer ones)
+    local objectives = {}
+    local task = mq.TLO.Task('=' .. title)
+    for objectiveIndex = 1, MAX_OBJECTIVES do
+        local objective = task.Objective(objectiveIndex)
+        local instruction = objective.Instruction() or ''
+        if instruction == '' then break end
+        table.insert(objectives, { instruction = instruction, status = objective.Status() or '' })
     end
-    return statuses
+    if #objectives > 0 then return objectives end
+
+    -- Fallback: window-based for T-type tasks on older builds
+    return getObjectivesFromWindow(title)
 end
 
--- Reads objectives for a specific quest from THIS toon's own TLOs (not peers).
-local function getMyObjectives(title)
-    -- Try Task TLO first (works for Q-type)
-    for i = 1, TASK_SCAN_LIMIT do
-        local ok, result = pcall(function()
-            local task = mq.TLO.Task(i)
-            if not task then return nil end
-            if task.Title() ~= title then return nil end
-            local objectives = {}
-            local objIdx = 1
-            while objIdx <= OBJ_SCAN_LIMIT do
-                local obj = task.Objective(objIdx)
-                if not obj or not obj.Instruction() or obj.Instruction() == '' then break end
-                table.insert(objectives, { instruction = obj.Instruction(), status = obj.Status() or '' })
-                objIdx = objIdx + 1
-            end
-            return objectives
-        end)
-        if ok and result then return result end
+-- Returns one task's objective statuses in order, e.g. { 'Done', '0/1' }.
+local function getMyStatuses(title)
+    local statuses = {}
+    for _, objective in ipairs(getMyObjectives(title)) do
+        table.insert(statuses, objective.status)
     end
-
-    -- Fallback: window-based for T-type tasks
-    return getObjectivesFromWindow(title)
+    return statuses
 end
 
 -- Snapshots selectedQuest and refreshes selectedQuestObjectives/objectivesCachedFor.
@@ -229,41 +166,67 @@ local function refreshObjectiveCache()
     objectivesCachedFor     = quest
 end
 
+-- Returns the index of title in a toon's titles array, or nil if not found.
+local function findTitleIndex(titles, title)
+    for i, knownTitle in ipairs(titles or {}) do
+        if knownTitle == title then return i end
+    end
+    return nil
+end
+
 -- ── Broadcast ────────────────────────────────────────────────────────────────
 -- Server-scoped address keeps routing to same-server toons only. The server
--- field is also embedded in every payload so onMessage can filter as a
+-- field is also embedded in every broadcast so onMessage can filter as a
 -- second line of defense if routing ever misbehaves.
 local function serverAddr() return { server = myServer, mailbox = 'quest_sync' } end
 
 local function broadcastPing()
     if myName == '' then return end
     if mailbox then mailbox:send(serverAddr(), { name = myName, ping = true, session = mySessionId, server = myServer }) end
-    -- ensure self appears in peer list even if titles aren't loaded yet
-    if not peers[myName] then
-        peers[myName] = { titles = {}, statuses = {}, updated = now() }
+    -- ensure self appears in the toon list even if titles aren't loaded yet
+    if not toons[myName] then
+        toons[myName] = { titles = {}, statuses = {}, updated = now() }
     else
-        peers[myName].updated = now()
+        toons[myName].updated = now()
     end
+end
+
+local function sendMyTasks(titles, statuses)
+    if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses, server = myServer }) end
+    toons[myName] = { titles = titles, statuses = statuses, updated = now() }
 end
 
 local function broadcastTasks()
     if myName == '' then return end
     taskWindowCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
-    local statuses = collectMyStatuses(titles)
-    if mailbox then mailbox:send(serverAddr(), { name = myName, titles = titles, statuses = statuses, server = myServer }) end
-    peers[myName] = { titles = titles, statuses = statuses, updated = now() }
+    local statuses = {}
+    for i, title in ipairs(titles) do statuses[i] = getMyStatuses(title) end
+    sendMyTasks(titles, statuses)
 end
 
-local function onTaskUpdate()
-    needsBroadcastTitles = true
+-- Re-reads and sends only the changed tasks; returns false if one is not in our known task list.
+local function broadcastUpdatedTasks(changedTitles)
+    local titles, statuses = toons[myName].titles, toons[myName].statuses
+    for title in pairs(changedTitles) do
+        local titleIndex = findTitleIndex(titles, title)
+        if not titleIndex then return false end
+        taskWindowCache[title] = nil
+        statuses[titleIndex] = getMyStatuses(title)
+    end
+    sendMyTasks(titles, statuses)
+    return true
 end
 
--- Send our current task list directly back to one peer (point-to-point, no group re-broadcast).
+local function onTaskUpdate(_, title)
+    updatedTitles[title] = true
+end
+
+-- Send our current task list directly back to one toon (point-to-point, no group re-broadcast).
 local function replyTasks(message)
     if myName == '' then return end
-    local titles   = peers[myName] and peers[myName].titles   or {}
-    local statuses = peers[myName] and peers[myName].statuses or {}
+    local titles   = toons[myName] and toons[myName].titles   or {}
+    local statuses = toons[myName] and toons[myName].statuses or {}
     message:send({ name = myName, titles = titles, statuses = statuses })
 end
 
@@ -279,67 +242,58 @@ local function onMessage(message)
         if message.sender and message.sender.character == myName then return end
         if data.name and data.ping then
             -- Heartbeat ping sent every main-loop tick (~1 s).
-            -- data.session is set to the peer's startup timestamp; it changes on every restart.
-            -- Reply (and clear reported) when: peer is brand-new, session changed (restart
+            -- data.session is set to the toon's startup timestamp; it changes on every restart.
+            -- Reply (and clear reported) when: toon is brand-new, session changed (restart
             -- detected regardless of timing), or last heartbeat was stale (> STALE_SECS).
-            -- Do NOT reply to every steady-state heartbeat — that causes O(N²) traffic.
-            local p              = peers[data.name]
-            local isNew          = not p
-            local sessionChanged = not isNew and (p.session ~= data.session)
+            -- Do NOT reply to every steady-state heartbeat; that causes O(N²) traffic.
+            local toon           = toons[data.name]
+            local isNew          = not toon
+            local sessionChanged = not isNew and (toon.session ~= data.session)
             local wasStale       = not isNew and not sessionChanged
-                                   and (now() - (p.updated or 0)) > STALE_SECS
+                                   and (now() - (toon.updated or 0)) > STALE_SECS
             if isNew then
-                peers[data.name] = { titles = {}, statuses = {}, updated = now(), session = data.session }
+                toons[data.name] = { titles = {}, statuses = {}, updated = now(), session = data.session }
                 replyTasks(message)
             elseif sessionChanged or wasStale then
-                p.updated  = now()
-                p.session  = data.session
-                p.reported = false
+                toon.updated  = now()
+                toon.session  = data.session
+                toon.reported = false
                 replyTasks(message)
             else
-                -- Known current peer, same session: just refresh heartbeat timestamp.
-                p.updated = now()
+                -- Known current toon, same session: just refresh heartbeat timestamp.
+                toon.updated = now()
             end
         elseif data.name and data.titles then
-            -- Title-only payload: update the peer's title list
-            -- Use peer.reported (not title count) to decide whether to respond:
-            -- two peers with empty task lists must not keep triggering each other.
-            local firstReport = not (peers[data.name] and peers[data.name].reported)
-            if peers[data.name] then
-                peers[data.name].titles   = data.titles
-                peers[data.name].statuses = data.statuses or {}
-                peers[data.name].updated  = now()
-                peers[data.name].reported = true
+            -- Task payload: update the toon's titles and statuses
+            -- Use toon.reported (not title count) to decide whether to respond:
+            -- two toons with empty task lists must not keep triggering each other.
+            local firstReport = not (toons[data.name] and toons[data.name].reported)
+            if toons[data.name] then
+                toons[data.name].titles   = data.titles
+                toons[data.name].statuses = data.statuses or {}
+                toons[data.name].updated  = now()
+                toons[data.name].reported = true
             else
-                peers[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
+                toons[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
             end
-            -- Respond directly to this peer only the first time they report
+            -- Respond directly to this toon only the first time they report
             if firstReport then
                 replyTasks(message)
             end
         end
     end)
     if not ok then
-        print(('[quest_sync] onMessage error: %s'):format(tostring(err)))
+        printf('\ar[QS]\ax onMessage error: %s', tostring(err))
     end
 end
 
 -- ── Utilities ────────────────────────────────────────────────────────────────
--- Returns the index of quest in a peer's titles array, or nil if not found.
-local function findTitleIndex(titles, quest)
-    if not titles then return nil end
-    for i, title in ipairs(titles) do
-        if title == quest then return i end
-    end
-    return nil
+-- Returns true only if the toon exists and has at least one title entry.
+local function hasTasks(toon)
+    return toon and toon.titles and #toon.titles > 0
 end
 
--- Returns true only if the peer exists and has at least one title entry.
-local function hasTasks(p)
-    return p and p.titles and #p.titles > 0
-end
-
--- Returns a sorted list of quest titles shared between the local toon and at least one other peer.
+-- Returns a sorted list of quest titles shared between the local toon and at least one other toon.
 -- Pass myTitles in from the caller to avoid a redundant collectMyTitles() call per tick.
 local function getCommonQuests(myTitles)
     if #myTitles == 0 then return {} end
@@ -347,18 +301,18 @@ local function getCommonQuests(myTitles)
     local mySet = {}
     for _, title in ipairs(myTitles) do mySet[title] = true end
 
-    local inOtherPeer = {}
-    for name, p in pairs(peers) do
-        if name ~= myName and hasTasks(p) then
-            for _, title in ipairs(p.titles) do
-                if mySet[title] then inOtherPeer[title] = true end
+    local onOtherToon = {}
+    for name, toon in pairs(toons) do
+        if name ~= myName and hasTasks(toon) then
+            for _, title in ipairs(toon.titles) do
+                if mySet[title] then onOtherToon[title] = true end
             end
         end
     end
 
     local result = {}
     for _, title in ipairs(myTitles) do
-        if inOtherPeer[title] then table.insert(result, title) end
+        if onOtherToon[title] then table.insert(result, title) end
     end
     table.sort(result)
     return result
@@ -380,7 +334,7 @@ local function render()
     if visible then
         -- Top buttons
         if ImGui.Button('Broadcast') then
-            needsBroadcastTitles = true
+            needsTaskBroadcast = true
         end
         ImGui.SameLine()
         if ImGui.Button('Start Group') then
@@ -427,22 +381,22 @@ local function render()
                 -- Guard against a stale cache from a previous quest selection.
                 local myObjectives = (objectivesCachedFor == selectedQuest) and selectedQuestObjectives or {}
 
-                -- Sort toon names: self first, then alphabetical (exclude peers with no titles)
-                local names = {}
-                for name, p in pairs(peers) do
-                    if hasTasks(p) then table.insert(names, name) end
+                -- Sort toon names: self first, then alphabetical (exclude toons with no titles)
+                local toonNames = {}
+                for name, toon in pairs(toons) do
+                    if hasTasks(toon) then table.insert(toonNames, name) end
                 end
-                table.sort(names, function(a, b)
+                table.sort(toonNames, function(a, b)
                     if a == myName then return true end
                     if b == myName then return false end
                     return a < b
                 end)
 
                 -- Columns: Objective | toon1 | toon2 | ...
-                local colCount = 1 + #names
+                local colCount = 1 + #toonNames
                 if ImGui.BeginTable('##quest_obj_table', colCount, ImGuiTableFlags.Borders) then
                     ImGui.TableSetupColumn('Objective', ImGuiTableColumnFlags.WidthStretch)
-                    for _, name in ipairs(names) do
+                    for _, name in ipairs(toonNames) do
                         ImGui.TableSetupColumn(name, ImGuiTableColumnFlags.WidthFixed, 90)
                     end
                     ImGui.TableHeadersRow()
@@ -452,26 +406,26 @@ local function render()
                         ImGui.TableNextColumn()
                         ImGui.TextDisabled('(no objectives found)')
                     else
-                        for objIdx, obj in ipairs(myObjectives) do
+                        for objectiveIndex, objective in ipairs(myObjectives) do
                             ImGui.TableNextRow()
                             ImGui.TableNextColumn()
-                            ImGui.TextWrapped(obj.instruction)
+                            ImGui.TextWrapped(objective.instruction)
 
-                            for _, name in ipairs(names) do
+                            for _, name in ipairs(toonNames) do
                                 ImGui.TableNextColumn()
-                                local p     = peers[name]
-                                local stale = p and (cachedNow - (p.updated or 0)) > STALE_SECS
+                                local toon  = toons[name]
+                                local stale = toon and (cachedNow - (toon.updated or 0)) > STALE_SECS
 
                                 if stale then
                                     ImGui.TextColored(0.5, 0.5, 0.5, 1, '(?)')
                                 elseif name == myName then
-                                    local displayText = obj.status ~= '' and obj.status or '-'
+                                    local displayText = objective.status ~= '' and objective.status or '-'
                                     ImGui.TextColored(1, 0.85, 0.3, 1, displayText)
                                 else
-                                    local qi = findTitleIndex(p and p.titles, selectedQuest)
-                                    if qi then
-                                        local pstat = p.statuses and p.statuses[qi] and p.statuses[qi][objIdx]
-                                        local display = (pstat and pstat ~= '') and pstat or '?'
+                                    local titleIndex = findTitleIndex(toon and toon.titles, selectedQuest)
+                                    if titleIndex then
+                                        local toonStatus = toon.statuses and toon.statuses[titleIndex] and toon.statuses[titleIndex][objectiveIndex]
+                                        local display = (toonStatus and toonStatus ~= '') and toonStatus or '?'
                                         ImGui.Text(display)
                                     else
                                         ImGui.Text('-')
@@ -488,18 +442,18 @@ local function render()
 
         ImGui.Separator()
 
-        -- Peer list footer
+        -- Toon list footer
         ImGui.TextDisabled('Toons:')
         local footerNames = {}
-        for name in pairs(peers) do table.insert(footerNames, name) end
+        for name in pairs(toons) do table.insert(footerNames, name) end
         table.sort(footerNames, function(a, b)
             if a == myName then return true end
             if b == myName then return false end
             return a < b
         end)
         for _, name in ipairs(footerNames) do
-            local p     = peers[name]
-            local stale = p and (cachedNow - (p.updated or 0)) > STALE_SECS
+            local toon  = toons[name]
+            local stale = toon and (cachedNow - (toon.updated or 0)) > STALE_SECS
             if name == myName then
                 ImGui.TextColored(1, 0.85, 0.3, 1, '  ' .. name)
             elseif stale then
@@ -524,7 +478,7 @@ mq.bind('/qs', function(arg)
         printf('\ay[QS]\ax Window %s.', openGUI and 'shown' or 'hidden')
     elseif arg == 'broadcast' then
         broadcastPing()
-        needsBroadcastTitles = true
+        needsTaskBroadcast = true
         printf('\ay[QS]\ax Broadcast queued.')
     else
         printf('\ay[QS]\ax Commands: /qs stop | /qs ui | /qs broadcast')
@@ -544,7 +498,7 @@ while myName == '' and nameWait < 10 do
     nameWait = nameWait + 1
 end
 if myName == '' then
-    print('\ar[quest_sync]\ax Could not read character name after 10 seconds. Is a character logged in? Exiting.')
+    printf('\ar[QS]\ax Could not read character name after 10 seconds. Is a character logged in? Exiting.')
     mq.imgui.destroy('QuestSync')
     mailbox:unregister()
     mq.exit()
@@ -555,7 +509,7 @@ myServer = mq.TLO.EverQuest.Server() or ''
 broadcastPing()
 mq.delay(500)
 broadcastTasks()
-lastKnownTitles   = peers[myName] and peers[myName].titles or {}
+lastKnownTitles   = toons[myName] and toons[myName].titles or {}
 lastFullBroadcast = now()
 
 local lastCachedQuest = nil
@@ -565,10 +519,22 @@ while running do
     cachedNow = now()
     local didBroadcast = false
 
-    if needsBroadcastTitles then
-        needsBroadcastTitles = false
+    if next(updatedTitles) and not needsTaskBroadcast then
+        local changedTitles = updatedTitles
+        updatedTitles = {}
+        if broadcastUpdatedTasks(changedTitles) then
+            refreshObjectiveCache()
+            lastCachedQuest = objectivesCachedFor
+        else
+            needsTaskBroadcast = true
+        end
+    end
+
+    if needsTaskBroadcast then
+        needsTaskBroadcast = false
+        updatedTitles = {}
         broadcastTasks()
-        lastKnownTitles   = peers[myName] and peers[myName].titles or {}
+        lastKnownTitles   = toons[myName] and toons[myName].titles or {}
         lastFullBroadcast = cachedNow
         refreshObjectiveCache()
         lastCachedQuest = objectivesCachedFor
@@ -590,15 +556,14 @@ while running do
         lastCachedQuest = objectivesCachedFor
     end
 
-    -- Remove peers that have gone completely silent (disconnected/logged out)
-    -- Collect first, delete after — modifying during pairs() is undefined in Lua 5.1
+    -- Remove toons that have gone completely silent (disconnected/logged out)
     local toRemove = {}
-    for name, p in pairs(peers) do
-        if name ~= myName and (now() - (p.updated or 0)) > PURGE_SECS then
+    for name, toon in pairs(toons) do
+        if name ~= myName and (now() - (toon.updated or 0)) > PURGE_SECS then
             toRemove[#toRemove + 1] = name
         end
     end
-    for _, name in ipairs(toRemove) do peers[name] = nil end
+    for _, name in ipairs(toRemove) do toons[name] = nil end
 
     broadcastPing()
 
@@ -609,7 +574,7 @@ while running do
     cachedCommonQuests = getCommonQuests(newTitles)
 
     -- Change detection: read titles cheaply (list read only, no window selection changes).
-    -- Only do a full broadcast (which clicks through Task Window selections to read objectives)
+    -- Only do a full broadcast (which may click through Task Window selections to read objectives)
     -- when the title list actually changed, or as a periodic safety net for objective completions.
     local titlesChanged = (#newTitles ~= #lastKnownTitles)
     if not titlesChanged then
@@ -624,7 +589,7 @@ while running do
         broadcastTasks()
         -- Use the snapshot that was actually transmitted; broadcastTasks() yields via mq.delay
         -- so newTitles (computed before the call) may no longer match what was sent.
-        lastKnownTitles   = peers[myName] and peers[myName].titles or {}
+        lastKnownTitles   = toons[myName] and toons[myName].titles or {}
         refreshObjectiveCache()
         lastCachedQuest = objectivesCachedFor
     end

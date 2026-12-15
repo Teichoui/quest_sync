@@ -1,7 +1,18 @@
 # Changelog
 
-<!-- Add a "## [x.y.z] - date" section before pushing the matching vx.y.z tag. The publish
-     workflow posts that section as the RedGuides update note. Keep each bullet on one line. -->
+## [1.0.8] - 2026-12-15
+
+### Fixed
+
+- Objective updates now re-read only the task EverQuest reported as updated, instead of every task.
+- A failed status read can no longer put Lua error text in the objective table.
+
+### Changed
+
+- Removed the pcalls around TLO reads. MacroQuest returns nil for a missing value, so they guarded nothing.
+- Task Window lists are read to their actual row count, and tasks are looked up by exact title instead of by scanning every slot.
+- Internal names now say toons instead of peers, matching the window, and console messages all use the `[QS]` prefix.
+- Reduced the size of the README screenshot.
 
 ## [1.0.7] - 2026-12-12
 
@@ -12,7 +23,6 @@
 - Renamed `ok1`/`ok2` to `instrOk`/`statusOk` and loop variable `t` to `task` or `title` depending on context.
 - Renamed `on_message` to `onMessage` for camelCase consistency.
 - Renamed `BROADCAST_INTERVAL` to `BROADCAST_INTERVAL_SECS` for suffix consistency.
-- Added error logging to the outer pcall in `getObjectivesFromWindow` so unexpected crashes are visible in the MQ console.
 
 ## [1.0.6] - 2026-12-11
 
@@ -53,7 +63,7 @@
 
 ### Fixed
 
-- Replaced `os.time()` with `mq.gettime()` throughout — MQ scripts must not use `os.time()`.
+- Replaced `os.time()` with `mq.gettime()` throughout; MQ scripts must not use `os.time()`.
 - Fixed truthy-string bug: `wnd()` / `list()` / `elemList()` return the string `"FALSE"` which is truthy in Lua. All window existence checks now use `.Open()`.
 - Removed unused `DONE_MARK` constant.
 - Fixed stale peer accumulation: peers that stop responding are now purged after 60 seconds using a safe collect-then-delete pattern to avoid table mutation during iteration.
@@ -62,7 +72,7 @@
 - Fixed quick-restart detection: added a session ID to each heartbeat ping. If a peer restarts (even within the 15-second stale window), the changed session triggers an immediate data reply.
 - Fixed `mq.imgui.destroy` not being called on the early-exit path.
 - Fixed selection restore in `getObjectivesFromWindow` not guarding against the Task Window closing during the delay.
-- Fixed `collectMyTitles()` being called twice per tick — now computed once and reused for both change detection and the common-quest intersection.
+- Fixed `collectMyTitles()` being called twice per tick; now computed once and reused for both change detection and the common-quest intersection.
 - Updated README to reflect current behaviour, timing, and T-type task status.
 
 ## [1.0.0] - 2026-12-08
