@@ -26,7 +26,7 @@ local TASK_SLOTS       = 31   -- 1 shared + 1 task + 29 quests; older MQ builds 
 local MAX_OBJECTIVES   = 20   -- matches MAX_TASK_ELEMENTS in eqlib
 local function now() return math.floor(mq.gettime() / 1000) end
 
--- myName can be empty this early; the Main section retries until it is available.
+-- myName can be empty this early; the Main section retries, and updates it when you switch characters.
 local myName          = mq.TLO.Me.CleanName() or ''
 local myServer        = mq.TLO.EverQuest.Server() or ''  -- filter cross-server actor messages
 local mySessionId     = mq.gettime()  -- millisecond precision; survives same-second restart
@@ -232,58 +232,53 @@ end
 
 -- ── Actors mailbox ───────────────────────────────────────────────────────────
 local function onMessage(message)
-    local ok, err = pcall(function()
-        local data = message.content
-        if not data then return end
-        if data.server and data.server ~= myServer then return end
-        -- Ignore messages from ourselves (Actors delivers broadcasts back to the sender
-        -- even with a server-scoped address). Use message.sender rather than the payload
-        -- name so the check doesn't rely on the sender truthfully embedding their own name.
-        if message.sender and message.sender.character == myName then return end
-        if data.name and data.ping then
-            -- Heartbeat ping sent every main-loop tick (~1 s).
-            -- data.session is set to the toon's startup timestamp; it changes on every restart.
-            -- Reply (and clear reported) when: toon is brand-new, session changed (restart
-            -- detected regardless of timing), or last heartbeat was stale (> STALE_SECS).
-            -- Do NOT reply to every steady-state heartbeat; that causes O(N²) traffic.
-            local toon           = toons[data.name]
-            local isNew          = not toon
-            local sessionChanged = not isNew and (toon.session ~= data.session)
-            local wasStale       = not isNew and not sessionChanged
-                                   and (now() - (toon.updated or 0)) > STALE_SECS
-            if isNew then
-                toons[data.name] = { titles = {}, statuses = {}, updated = now(), session = data.session }
-                replyTasks(message)
-            elseif sessionChanged or wasStale then
-                toon.updated  = now()
-                toon.session  = data.session
-                toon.reported = false
-                replyTasks(message)
-            else
-                -- Known current toon, same session: just refresh heartbeat timestamp.
-                toon.updated = now()
-            end
-        elseif data.name and data.titles then
-            -- Task payload: update the toon's titles and statuses
-            -- Use toon.reported (not title count) to decide whether to respond:
-            -- two toons with empty task lists must not keep triggering each other.
-            local firstReport = not (toons[data.name] and toons[data.name].reported)
-            if toons[data.name] then
-                toons[data.name].titles   = data.titles
-                toons[data.name].statuses = data.statuses or {}
-                toons[data.name].updated  = now()
-                toons[data.name].reported = true
-            else
-                toons[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
-            end
-            -- Respond directly to this toon only the first time they report
-            if firstReport then
-                replyTasks(message)
-            end
+    local data = message.content
+    if not data then return end
+    if data.server and data.server ~= myServer then return end
+    -- Ignore messages from ourselves (Actors delivers broadcasts back to the sender
+    -- even with a server-scoped address). Use message.sender rather than the payload
+    -- name so the check doesn't rely on the sender truthfully embedding their own name.
+    if message.sender and message.sender.character == myName then return end
+    if data.name and data.ping then
+        -- Heartbeat ping sent every main-loop tick (~1 s).
+        -- data.session is set to the toon's startup timestamp; it changes on every restart.
+        -- Reply (and clear reported) when: toon is brand-new, session changed (restart
+        -- detected regardless of timing), or last heartbeat was stale (> STALE_SECS).
+        -- Do NOT reply to every steady-state heartbeat; that causes O(N²) traffic.
+        local toon           = toons[data.name]
+        local isNew          = not toon
+        local sessionChanged = not isNew and (toon.session ~= data.session)
+        local wasStale       = not isNew and not sessionChanged
+                               and (now() - (toon.updated or 0)) > STALE_SECS
+        if isNew then
+            toons[data.name] = { titles = {}, statuses = {}, updated = now(), session = data.session }
+            replyTasks(message)
+        elseif sessionChanged or wasStale then
+            toon.updated  = now()
+            toon.session  = data.session
+            toon.reported = false
+            replyTasks(message)
+        else
+            -- Known current toon, same session: just refresh heartbeat timestamp.
+            toon.updated = now()
         end
-    end)
-    if not ok then
-        printf('\ar[QS]\ax onMessage error: %s', tostring(err))
+    elseif data.name and data.titles then
+        -- Task payload: update the toon's titles and statuses
+        -- Use toon.reported (not title count) to decide whether to respond:
+        -- two toons with empty task lists must not keep triggering each other.
+        local firstReport = not (toons[data.name] and toons[data.name].reported)
+        if toons[data.name] then
+            toons[data.name].titles   = data.titles
+            toons[data.name].statuses = data.statuses or {}
+            toons[data.name].updated  = now()
+            toons[data.name].reported = true
+        else
+            toons[data.name] = { titles = data.titles, statuses = data.statuses or {}, updated = now(), reported = true }
+        end
+        -- Respond directly to this toon only the first time they report
+        if firstReport then
+            replyTasks(message)
+        end
     end
 end
 
@@ -404,7 +399,7 @@ local function render()
                     if #myObjectives == 0 then
                         ImGui.TableNextRow()
                         ImGui.TableNextColumn()
-                        ImGui.TextDisabled('(no objectives found)')
+                        ImGui.TextDisabled(objectivesCachedFor == selectedQuest and '(no objectives found)' or 'Loading...')
                     else
                         for objectiveIndex, objective in ipairs(myObjectives) do
                             ImGui.TableNextRow()
@@ -513,10 +508,24 @@ lastKnownTitles   = toons[myName] and toons[myName].titles or {}
 lastFullBroadcast = now()
 
 local lastCachedQuest = nil
-while running do
-    mq.delay(1000)
-    mq.doevents()
-    cachedNow = now()
+
+-- Clears everything that belonged to the previous character.
+local function switchCharacter(newName)
+    myName                  = newName
+    myServer                = mq.TLO.EverQuest.Server() or ''
+    mySessionId             = mq.gettime()
+    toons                   = {}
+    selectedQuest           = nil
+    selectedQuestObjectives = {}
+    objectivesCachedFor     = nil
+    lastCachedQuest         = nil
+    cachedCommonQuests      = {}
+    updatedTitles           = {}
+    needsTaskBroadcast      = true
+    printf('\ay[QS]\ax Now syncing as %s.', myName)
+end
+
+local function syncTasks()
     local didBroadcast = false
 
     if next(updatedTitles) and not needsTaskBroadcast then
@@ -592,6 +601,17 @@ while running do
         lastKnownTitles   = toons[myName] and toons[myName].titles or {}
         refreshObjectiveCache()
         lastCachedQuest = objectivesCachedFor
+    end
+end
+
+while running do
+    mq.delay(1000)
+    mq.doevents()
+    cachedNow = now()
+    local currentName = mq.TLO.Me.CleanName() or ''
+    if mq.TLO.EverQuest.GameState() == 'INGAME' and currentName ~= '' then
+        if currentName ~= myName then switchCharacter(currentName) end
+        syncTasks()
     end
 end
 

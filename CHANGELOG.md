@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.9] - 2026-12-16
+
+### Fixed
+
+- Switching characters without restarting the script now syncs under the new character's name. Syncing pauses at character select.
+- The objective table shows `Loading...` until a newly picked quest has been read, instead of `(no objectives found)`.
+
+### Changed
+
+- Removed the pcall around the message handler. MacroQuest already catches and prints errors there.
+- README no longer says the Task Window can be minimized, because that has not been confirmed.
+
 ## [1.0.8] - 2026-12-15
 
 ### Fixed

@@ -91,5 +91,5 @@ MacroQuest.exe (the launcher) must stay running on every machine. It is the Acto
 
 ## Notes
 
-- Quest Sync tries the Task TLO first for objective data. On MacroQuest builds without the [solo-task fix](https://github.com/macroquest/macroquest/pull/1059), keep the Task Window open, even if minimized, so Quest Sync can read T-type solo tasks from it.
+- Quest Sync tries the Task TLO first for objective data. On MacroQuest builds without the [solo-task fix](https://github.com/macroquest/macroquest/pull/1059), keep the Task Window open so Quest Sync can read T-type solo tasks from it.
 - Objective data refreshes automatically on task updates and on each manual Broadcast.
