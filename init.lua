@@ -2,8 +2,7 @@
 -- Real-time quest and task objective sync for MacroQuest boxing crews.
 --
 -- Shows objectives for quests and solo tasks shared by multiple toons on the
--- same server.  Uses the Task Window UI (TASK_TaskList col 3) to capture T-type
--- solo tasks on MQ builds without PR #1059, where the Task TLO does not return them.
+-- same server.  Needs an MQ build with PR #1059, where the Task TLO returns solo tasks.
 --
 -- Install:  extract the zip into MQ/lua/ (creates quest_sync/init.lua)
 -- Run on every toon:  /lua run quest_sync
@@ -22,7 +21,7 @@ require('ImGui')
 
 local STALE_SECS       = 15   -- seconds before a toon's data is shown as stale
 local PURGE_SECS       = 60   -- seconds before a silent toon is removed from the list
-local TASK_SLOTS       = 31   -- 1 shared + 1 task + 29 quests; older MQ builds can have empty slots between quests
+local TASK_SLOTS       = 31   -- 1 shared + 1 task + 29 quests, matching eqlib
 local MAX_OBJECTIVES   = 20   -- matches MAX_TASK_ELEMENTS in eqlib
 local function now() return math.floor(mq.gettime() / 1000) end
 
@@ -47,94 +46,20 @@ local lastFullBroadcast    = 0    -- timestamp of last full broadcast; safety-ne
 local BROADCAST_INTERVAL_SECS = 30  -- seconds between full broadcasts when titles are stable (fallback for objective completions)
 
 -- ── Task collection ──────────────────────────────────────────────────────────
--- Returns a Task Window child control, or nil when the window is closed.
-local function getTaskWndChild(childName)
-    local child = mq.TLO.Window('TaskWnd/' .. childName)
-    if mq.TLO.Window('TaskWnd').Open() and child.Open() then return child end
-    return nil
-end
-
 -- Returns a flat array of task title strings (no objectives).
--- Reads from TaskWnd listbox (col 3) to capture T-type tasks that Task TLO misses on older MQ builds.
 local function collectMyTitles()
     local titles = {}
-    local seen   = {}
-
-    local function addTitle(title)
-        if title and title ~= '' and not seen[title] then
-            seen[title] = true
-            table.insert(titles, title)
-        end
+    for slot = 1, TASK_SLOTS do
+        local title = mq.TLO.Task(slot).Title()
+        if not title or title == '' then break end
+        table.insert(titles, title)
     end
-
-    -- Primary: read titles from the Task Window UI (works for Q and T type)
-    local taskList = getTaskWndChild('TASK_TaskList')
-    if taskList then
-        for row = 1, taskList.Items() do
-            addTitle(taskList.List(row, 3)())
-        end
-    end
-
-    -- Fallback: Task TLO (in case window is closed or inaccessible)
-    if #titles == 0 then
-        for slot = 1, TASK_SLOTS do
-            addTitle(mq.TLO.Task(slot).Title())
-        end
-    end
-
     return titles
-end
-
--- ── Window-based objective reader (fallback for T-type tasks) ────────────────
-local taskWindowCache = {}  -- [title] = { {instruction, status}, ... }
-
-local function getObjectivesFromWindow(title)
-    if taskWindowCache[title] then return taskWindowCache[title] end
-
-    local objectives = {}
-    local taskList = getTaskWndChild('TASK_TaskList')
-    if not taskList then return objectives end
-
-    -- Find the listbox row matching this title
-    local targetRow = nil
-    for row = 1, taskList.Items() do
-        if taskList.List(row, 3)() == title then
-            targetRow = row
-            break
-        end
-    end
-    if not targetRow then return objectives end
-
-    -- Remember the current selection so we can restore it afterward.
-    local previousRow = taskList.SelectedIndex() or 0
-
-    -- Select the row to populate the objective panel
-    mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', targetRow)
-    mq.delay(100)  -- wait for EQ's game frame to populate TASK_TaskElementList (doevents() is not enough)
-
-    -- Read objectives from the element list (window may have closed during the delay)
-    local objectiveList = getTaskWndChild('TASK_TaskElementList')
-    if objectiveList then
-        for row = 1, objectiveList.Items() do
-            local instruction = objectiveList.List(row, 1)() or ''
-            if instruction == '' then break end
-            table.insert(objectives, { instruction = instruction, status = objectiveList.List(row, 2)() or '' })
-        end
-        taskWindowCache[title] = objectives
-    end
-
-    -- Restore the user's previous selection
-    if previousRow > 0 and getTaskWndChild('TASK_TaskList') then
-        mq.cmdf('/notify TaskWnd TASK_TaskList listselect %d', previousRow)
-    end
-
-    return objectives
 end
 
 -- ── Objective collectors ─────────────────────────────────────────────────────
 -- Reads objectives for a specific quest from THIS toon's own task data (not other toons).
 local function getMyObjectives(title)
-    -- Try Task TLO first (Q-type on every build, T-type on newer ones)
     local objectives = {}
     local task = mq.TLO.Task('=' .. title)
     for objectiveIndex = 1, MAX_OBJECTIVES do
@@ -143,10 +68,7 @@ local function getMyObjectives(title)
         if instruction == '' then break end
         table.insert(objectives, { instruction = instruction, status = objective.Status() or '' })
     end
-    if #objectives > 0 then return objectives end
-
-    -- Fallback: window-based for T-type tasks on older builds
-    return getObjectivesFromWindow(title)
+    return objectives
 end
 
 -- Returns one task's objective statuses in order, e.g. { 'Done', '0/1' }.
@@ -159,7 +81,6 @@ local function getMyStatuses(title)
 end
 
 -- Snapshots selectedQuest and refreshes selectedQuestObjectives/objectivesCachedFor.
--- Must only be called from the main loop (getMyObjectives yields via mq.delay).
 local function refreshObjectiveCache()
     local quest = selectedQuest  -- snapshot before any yield so a mid-read combo change can't mislabel results
     selectedQuestObjectives = quest and getMyObjectives(quest) or {}
@@ -198,7 +119,6 @@ end
 
 local function broadcastTasks()
     if myName == '' then return end
-    taskWindowCache = {}  -- invalidate before re-reading so completed objectives are not served stale
     local titles = collectMyTitles()
     local statuses = {}
     for i, title in ipairs(titles) do statuses[i] = getMyStatuses(title) end
@@ -211,7 +131,6 @@ local function broadcastUpdatedTasks(changedTitles)
     for title in pairs(changedTitles) do
         local titleIndex = findTitleIndex(titles, title)
         if not titleIndex then return false end
-        taskWindowCache[title] = nil
         statuses[titleIndex] = getMyStatuses(title)
     end
     sendMyTasks(titles, statuses)
@@ -582,9 +501,8 @@ local function syncTasks()
     -- Refresh common quest list every tick (cheap set intersection, avoids per-frame TLO reads)
     cachedCommonQuests = getCommonQuests(newTitles)
 
-    -- Change detection: read titles cheaply (list read only, no window selection changes).
-    -- Only do a full broadcast (which may click through Task Window selections to read objectives)
-    -- when the title list actually changed, or as a periodic safety net for objective completions.
+    -- Only do a full broadcast when the title list actually changed,
+    -- or as a periodic safety net for objective completions.
     local titlesChanged = (#newTitles ~= #lastKnownTitles)
     if not titlesChanged then
         for i, title in ipairs(newTitles) do
@@ -596,8 +514,7 @@ local function syncTasks()
     if (titlesChanged or intervalElapsed) and not didBroadcast then
         lastFullBroadcast = cachedNow
         broadcastTasks()
-        -- Use the snapshot that was actually transmitted; broadcastTasks() yields via mq.delay
-        -- so newTitles (computed before the call) may no longer match what was sent.
+        -- broadcastTasks() can yield, so store the titles that were actually sent.
         lastKnownTitles   = toons[myName] and toons[myName].titles or {}
         refreshObjectiveCache()
         lastCachedQuest = objectivesCachedFor
