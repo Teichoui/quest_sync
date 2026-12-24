@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.10] - 2026-12-24
+
+### Changed
+
+- Quest Sync now reads quests and solo tasks only from the Task TLO. MacroQuest build 3.1.52471.76 includes the solo-task fix (PR 1059), so the Task Window workaround is removed and the Task Window no longer needs to be open.
+- Older MacroQuest builds are no longer supported. Update MacroQuest before updating Quest Sync.
+
 ## [1.0.9] - 2026-12-16
 
 ### Fixed
