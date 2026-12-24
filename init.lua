@@ -82,7 +82,7 @@ end
 
 -- Snapshots selectedQuest and refreshes selectedQuestObjectives/objectivesCachedFor.
 local function refreshObjectiveCache()
-    local quest = selectedQuest
+    local quest = selectedQuest  -- snapshot before any yield so a mid-read combo change can't mislabel results
     selectedQuestObjectives = quest and getMyObjectives(quest) or {}
     objectivesCachedFor     = quest
 end
@@ -514,7 +514,8 @@ local function syncTasks()
     if (titlesChanged or intervalElapsed) and not didBroadcast then
         lastFullBroadcast = cachedNow
         broadcastTasks()
-        lastKnownTitles   = newTitles
+        -- broadcastTasks() can yield, so store the titles that were actually sent.
+        lastKnownTitles   = toons[myName] and toons[myName].titles or {}
         refreshObjectiveCache()
         lastCachedQuest = objectivesCachedFor
     end
