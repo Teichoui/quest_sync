@@ -21,7 +21,9 @@ Real-time quest and task objective sync across your boxing crew.
 
 ## Install
 
-Extract the zip into your `MQ/lua/` directory. It will create:
+The main way to install and update scripts from RedGuides is [redfetch](https://www.redguides.com/community/resources/redfetch.3177/). Click `watch` on the [quest_sync page](https://www.redguides.com/community/resources/quest_sync.3390/), then click `Easy Update` in redfetch.
+
+To install it by hand, extract the zip into your `MQ/lua/` directory. It will create:
 
 ```
 MQ/lua/quest_sync/init.lua
